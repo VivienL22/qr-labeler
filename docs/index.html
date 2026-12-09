@@ -3,15 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Scan a QR code and see its label, or name it and note where it is.">
+<meta name="description" content="Scan a barcode and see its label, or name it and note where it is.">
 <meta name="theme-color" content="#2457d6">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="QR Labeler">
+<meta name="apple-mobile-web-app-title" content="Barcode Labeler">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
-<title>QR Labeler</title>
+<title>Barcode Labeler</title>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
 <style>
   /* Layout: one narrow column, a scan card on top, the label card as the result. */
@@ -100,7 +101,7 @@
 <body>
 <div class="wrap">
   <header>
-    <h1>QR Labeler</h1>
+    <h1>Barcode Labeler</h1>
     <nav role="tablist">
       <button role="tab" id="tab-scan" aria-selected="true">Scan</button>
       <button role="tab" id="tab-list" aria-selected="false">Saved (<span id="count">0</span>)</button>
@@ -119,7 +120,7 @@
         <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3"/><rect x="7" y="7" width="4" height="4" fill="none"/><rect x="13" y="13" width="4" height="4" fill="none"/><path d="M13 7h4v3M7 13h3v4"/>
         </svg>
-        <div id="drop-text">Take a photo of a QR code, or choose one from your photos.</div>
+        <div id="drop-text">Take a photo of a barcode, or choose one from your photos.</div>
       </div>
       <div class="row">
         <button class="btn primary" id="btn-camera" hidden>Start camera</button>
@@ -138,11 +139,11 @@
   <section id="view-detail" hidden>
     <!-- Show mode: the code already has a label -->
     <div class="card" id="detail-show">
-      <span class="badge known">Labeled code</span>
+      <span class="badge known">Labeled barcode</span>
       <p class="label-name" id="show-name"></p>
       <p class="label-loc" id="show-loc"></p>
       <table id="show-table"><tbody></tbody></table>
-      <div class="muted" style="font-size:.85rem">QR content</div>
+      <div class="muted" style="font-size:.85rem" id="show-kind">Barcode</div>
       <div class="content-box" id="show-content"></div>
       <div class="meta" id="show-meta"></div>
       <div class="row">
@@ -162,14 +163,14 @@
 
     <!-- Edit mode: new code, or editing an existing label -->
     <form class="card" id="detail-edit" novalidate>
-      <span class="badge new" id="edit-badge">New code</span>
-      <h2 id="edit-title">Name this QR code</h2>
-      <div class="muted" style="font-size:.85rem">QR content</div>
+      <span class="badge new" id="edit-badge">New barcode</span>
+      <h2 id="edit-title">Name this barcode</h2>
+      <div class="muted" style="font-size:.85rem" id="edit-kind">Barcode</div>
       <div class="content-box" id="edit-content"></div>
       <label class="field">Name (what it is) *
         <input type="text" id="in-name" maxlength="120" autocomplete="off" placeholder="e.g. Box 12 – Holiday lights">
       </label>
-      <div class="err" id="err-name" hidden>Give the code a name.</div>
+      <div class="err" id="err-name" hidden>Give the barcode a name.</div>
       <label class="field">Location (where it is)
         <input type="text" id="in-loc" maxlength="160" autocomplete="off" placeholder="e.g. Garage, top shelf, left">
       </label>
@@ -187,7 +188,7 @@
   <section id="view-list" hidden>
     <input type="search" id="search" placeholder="Search name, location, details or content" aria-label="Search saved codes" style="margin:0 0 12px">
     <div id="list"></div>
-    <p class="muted" id="list-empty" hidden>No labeled codes yet. Scan one to get started.</p>
+    <p class="muted" id="list-empty" hidden>No labeled barcodes yet. Scan one to get started.</p>
     <div class="card" style="margin-top:16px">
       <h2>Backup</h2>
       <p class="muted" style="margin-top:0">Export your labels to a file, or import a file you exported before. Importing keeps the newer version of any label you already have.</p>
@@ -222,6 +223,7 @@
     return {
       name: str(r.name, 120).trim(),
       location: str(r.location, 160).trim(),
+      format: str(r.format, 40),
       fields: fields,
       created: typeof r.created === 'number' ? r.created : now,
       updated: typeof r.updated === 'number' ? r.updated : now
@@ -229,7 +231,7 @@
   }
 
   // ---------- Store: the viewer's private Claude storage, or this browser ----------
-  // Labels are keyed by the exact QR content.
+  // Labels are keyed by the exact barcode text. (Storage key kept from the QR version so old labels still load.)
   var Store = (function () {
     var LOCAL_KEY = 'qrlabeler.v1';
     var codes = {};
@@ -342,7 +344,7 @@
         if (mode === 'cloud') {
           try {
             await coll.doc(await docId(content)).set({
-              content: content, name: rec.name, location: rec.location,
+              content: content, name: rec.name, location: rec.location, format: rec.format || '',
               fields: rec.fields, created: rec.created, updated: rec.updated
             });
           } catch (e) { throw writeError(e); }
@@ -386,6 +388,10 @@
     s.textContent = msg || '';
     s.classList.toggle('error', !!isError);
   }
+  function codeKind(format) {
+    if (format === 'QR code') return 'QR code';
+    return format ? 'Barcode · ' + format : 'Barcode';
+  }
   function fmtDate(ms) { try { return new Date(ms).toLocaleString(); } catch (e) { return ''; } }
   function safeHttpsUrl(text) {
     try {
@@ -416,25 +422,105 @@
     if (currentView === 'list') renderList();
   });
 
-  // ---------- Decoding ----------
+  // ---------- Decoding: ZXing reads barcodes (and 2D codes); jsQR backs up QR codes ----------
   var canvas = document.createElement('canvas');
   var ctx = canvas.getContext('2d', { willReadFrequently: true });
 
-  function decodeAt(img, w, h, maxDim) {
-    var scale = Math.min(1, maxDim / Math.max(w, h));
-    var cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
-    canvas.width = cw; canvas.height = ch;
-    ctx.drawImage(img, 0, 0, cw, ch);
-    var data = ctx.getImageData(0, 0, cw, ch);
-    return jsQR(data.data, cw, ch, { inversionAttempts: 'attemptBoth' });
+  var FORMAT_NAMES = {
+    EAN_13: 'EAN-13', EAN_8: 'EAN-8', UPC_A: 'UPC-A', UPC_E: 'UPC-E',
+    CODE_128: 'Code 128', CODE_39: 'Code 39', CODE_93: 'Code 93', ITF: 'ITF', CODABAR: 'Codabar',
+    QR_CODE: 'QR code', DATA_MATRIX: 'Data Matrix', PDF_417: 'PDF417', AZTEC: 'Aztec'
+  };
+  var zxing = null; // { reader, hintsFast, hintsHard }
+  function getZxing() {
+    if (zxing) return zxing;
+    var Z = window.ZXing;
+    if (!Z || typeof Z.MultiFormatReader !== 'function') return null;
+    var formats = Object.keys(FORMAT_NAMES).map(function (k) { return Z.BarcodeFormat[k]; })
+      .filter(function (v) { return v !== undefined; });
+    var hintsFast = new Map(), hintsHard = new Map();
+    hintsFast.set(Z.DecodeHintType.POSSIBLE_FORMATS, formats);
+    hintsHard.set(Z.DecodeHintType.POSSIBLE_FORMATS, formats);
+    hintsHard.set(Z.DecodeHintType.TRY_HARDER, true);
+    zxing = { Z: Z, reader: new Z.MultiFormatReader(), hintsFast: hintsFast, hintsHard: hintsHard };
+    return zxing;
+  }
+  function readerReady() {
+    if (getZxing()) return true;
+    setStatus('The barcode reader didn’t load. Check your internet connection and reload the page.', true);
+    return false;
   }
 
-  // QR content is the identity of a code. Non-text (binary) codes get a hex key.
-  function contentOf(code) {
+  // Draws src scaled to fit maxDim and rotated by deg, then returns its pixels.
+  function drawTo(src, w, h, maxDim, deg) {
+    var s = Math.min(1, maxDim / Math.max(w, h));
+    var dw = Math.max(1, Math.round(w * s)), dh = Math.max(1, Math.round(h * s));
+    var a = deg * Math.PI / 180, cos = Math.abs(Math.cos(a)), sin = Math.abs(Math.sin(a));
+    var cw = Math.max(1, Math.round(dw * cos + dh * sin)), ch = Math.max(1, Math.round(dw * sin + dh * cos));
+    canvas.width = cw; canvas.height = ch;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.translate(cw / 2, ch / 2);
+    ctx.rotate(a);
+    ctx.drawImage(src, -dw / 2, -dh / 2, dw, dh);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    return ctx.getImageData(0, 0, cw, ch);
+  }
+
+  function zxingRead(img, hard) {
+    var zx = getZxing();
+    if (!zx) return null;
+    var d = img.data, n = img.width * img.height, lum = new Uint8ClampedArray(n);
+    for (var i = 0, j = 0; j < n; i += 4, j++) lum[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+    try {
+      var source = new zx.Z.RGBLuminanceSource(lum, img.width, img.height);
+      var res = zx.reader.decode(new zx.Z.BinaryBitmap(new zx.Z.HybridBinarizer(source)), hard ? zx.hintsHard : zx.hintsFast);
+      var text = res.getText();
+      if (!text) return null;
+      return { content: text, format: FORMAT_NAMES[zx.Z.BarcodeFormat[res.getBarcodeFormat()]] || '' };
+    } catch (e) {
+      return null; // nothing found in this image
+    }
+  }
+
+  // The code's text is its identity. Non-text (binary) QR codes get a hex key.
+  function jsqrRead(img) {
+    if (typeof window.jsQR !== 'function') return null;
+    var code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
     if (!code) return null;
-    if (code.data) return code.data;
+    if (code.data) return { content: code.data, format: 'QR code' };
     if (code.binaryData && code.binaryData.length) {
-      return 'binary:' + Array.prototype.map.call(code.binaryData, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+      return {
+        content: 'binary:' + Array.prototype.map.call(code.binaryData, function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''),
+        format: 'QR code'
+      };
+    }
+    return null;
+  }
+
+  function nextFrame() { return new Promise(function (r) { setTimeout(r, 0); }); }
+
+  // Barcodes need detail, so try large sizes, upright and sideways, then tilted.
+  // Rotated passes stay at 3000px so the canvas stays under phone size limits.
+  async function decodePhoto(img) {
+    var w = img.naturalWidth, h = img.naturalHeight, longSide = Math.max(w, h);
+    var passes = [[1600, 0], [1600, 90], [2600, 0], [2600, 90], [4000, 0], [4000, 90]];
+    [-22, 22, -45, 45, -67, 67].forEach(function (deg) { passes.push([3000, deg]); });
+    var tried = {};
+    for (var i = 0; i < passes.length; i++) {
+      var size = Math.min(passes[i][0], longSide), deg = passes[i][1];
+      var key = size + '@' + deg;
+      if (tried[key]) continue;
+      tried[key] = true;
+      var found = zxingRead(drawTo(img, w, h, size, deg), true);
+      if (found) return found;
+      await nextFrame();
+    }
+    var qrSizes = [1600, 1000, 600, 2400];
+    for (var k = 0; k < qrSizes.length; k++) {
+      var qr = jsqrRead(drawTo(img, w, h, qrSizes[k], 0));
+      if (qr) return qr;
     }
     return null;
   }
@@ -442,12 +528,9 @@
   var busy = false;
   function scanFile(file) {
     if (!file || busy) return;
-    if (typeof window.jsQR !== 'function') {
-      setStatus('The QR reader didn’t load. Check your internet connection and reload the page.', true);
-      return;
-    }
+    if (!readerReady()) return;
     if (file.type && file.type.indexOf('image/') !== 0) {
-      setStatus('That file isn’t an image. Choose a photo of a QR code.', true);
+      setStatus('That file isn’t an image. Choose a photo of a barcode.', true);
       return;
     }
     busy = true;
@@ -456,18 +539,14 @@
     setStatus('Reading photo…');
     var url = URL.createObjectURL(file);
     var img = new Image();
-    img.onload = function () {
-      var w = img.naturalWidth, h = img.naturalHeight, content = null;
-      // Large photos decode best downscaled; small codes need detail. Try several sizes.
-      var sizes = [1600, 1000, 600, 2400];
-      try {
-        for (var i = 0; i < sizes.length && !content; i++) content = contentOf(decodeAt(img, w, h, sizes[i]));
-      } catch (e) { content = null; }
+    img.onload = async function () {
+      var found = null;
+      try { found = await decodePhoto(img); } catch (e) { found = null; }
       URL.revokeObjectURL(url);
-      if (content) handleScan(content).finally(function () { busy = false; });
+      if (found) handleScan(found.content, found.format).finally(function () { busy = false; });
       else {
         busy = false;
-        setStatus('No QR code found in that photo. Try a closer, sharper shot with the whole code in view.', true);
+        setStatus('No barcode found in that photo. Get closer so the barcode fills most of the picture, hold it level, and make sure it’s in focus.', true);
       }
     };
     img.onerror = function () {
@@ -491,7 +570,7 @@
     if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
       $('btn-take').hidden = false;
     } else {
-      $('drop-text').textContent = 'Choose a photo of a QR code, drop one here, or paste it.';
+      $('drop-text').textContent = 'Choose a photo of a barcode, drop one here, or paste it.';
     }
   } catch (e) { /* keep defaults */ }
 
@@ -524,20 +603,17 @@
   var canCamera = !(window.claude && typeof window.claude.use === 'function') &&
     !!(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') &&
     window.isSecureContext !== false;
-  var stream = null, rafId = 0, lastTick = 0, starting = false;
+  var stream = null, rafId = 0, lastTick = 0, tickCount = 0, starting = false;
 
   if (canCamera) {
     $('btn-camera').hidden = false;
     $('btn-take').classList.remove('primary');
-    $('drop-text').textContent = 'Start the camera and point it at a QR code, or use a photo.';
+    $('drop-text').textContent = 'Start the camera and point it at a barcode, or use a photo.';
   }
 
   async function startCamera() {
     if (stream || starting) return;
-    if (typeof window.jsQR !== 'function') {
-      setStatus('The QR reader didn’t load. Check your internet connection and reload the page.', true);
-      return;
-    }
+    if (!readerReady()) return;
     starting = true;
     setStatus('Starting camera…');
     try {
@@ -562,7 +638,7 @@
     $('video-box').hidden = false;
     $('drop').hidden = true;
     $('btn-camera').textContent = 'Stop camera';
-    setStatus('Point the camera at a QR code.');
+    setStatus('Point the camera at a barcode and hold it level, filling the box.');
     rafId = requestAnimationFrame(tick);
   }
 
@@ -578,15 +654,21 @@
   function tick(now) {
     if (!stream) return;
     var video = $('video');
-    if (now - lastTick > 120 && video.readyState >= 2 && video.videoWidth) {
+    if (now - lastTick > 100 && video.readyState >= 2 && video.videoWidth) {
       lastTick = now;
-      var content = null;
-      try { content = contentOf(decodeAt(video, video.videoWidth, video.videoHeight, 800)); } catch (e) { content = null; }
-      if (content && !busy) {
+      var vw = video.videoWidth, vh = video.videoHeight, found = null;
+      // Rotate through: barcode upright, barcode sideways, QR backup.
+      var pass = tickCount++ % 3;
+      try {
+        if (pass === 0) found = zxingRead(drawTo(video, vw, vh, 1280, 0), false);
+        else if (pass === 1) found = zxingRead(drawTo(video, vw, vh, 1280, 90), false);
+        else found = jsqrRead(drawTo(video, vw, vh, 800, 0));
+      } catch (e) { found = null; }
+      if (found && !busy) {
         stopCamera();
         if (navigator.vibrate) { try { navigator.vibrate(60); } catch (e) {} }
         busy = true;
-        handleScan(content).finally(function () { busy = false; });
+        handleScan(found.content, found.format).finally(function () { busy = false; });
         return;
       }
     }
@@ -603,10 +685,11 @@
   });
 
   // ---------- Scan result ----------
-  var currentContent = null, currentRec = null;
+  var currentContent = null, currentRec = null, currentFormat = '';
 
-  async function handleScan(content) {
-    setStatus('Looking up this code…');
+  async function handleScan(content, format) {
+    currentFormat = format || '';
+    setStatus('Looking up this barcode…');
     var rec = await Store.get(content);
     setStatus('');
     if (rec) showLabel(content, rec);
@@ -615,6 +698,7 @@
 
   function showLabel(content, rec) {
     currentContent = content; currentRec = rec;
+    if (rec.format) currentFormat = rec.format;
     $('detail-show').hidden = false;
     $('detail-edit').hidden = true;
     $('confirm-delete').hidden = true;
@@ -630,6 +714,7 @@
     });
     $('show-table').hidden = rec.fields.length === 0;
     $('show-content').textContent = content;
+    $('show-kind').textContent = codeKind(rec.format || currentFormat);
     $('show-meta').textContent = 'Labeled ' + fmtDate(rec.created) + (rec.updated !== rec.created ? ' · updated ' + fmtDate(rec.updated) : '');
     var link = safeHttpsUrl(content);
     $('btn-open-link').hidden = !link;
@@ -654,11 +739,12 @@
 
   function showEditor(content, rec) {
     currentContent = content; currentRec = rec;
+    $('edit-kind').textContent = codeKind((rec && rec.format) || currentFormat);
     $('detail-show').hidden = true;
     $('detail-edit').hidden = false;
     $('err-name').hidden = true;
     $('edit-badge').hidden = !!rec;
-    $('edit-title').textContent = rec ? 'Edit label' : 'Name this QR code';
+    $('edit-title').textContent = rec ? 'Edit label' : 'Name this barcode';
     $('edit-content').textContent = content;
     $('in-name').value = rec ? rec.name : '';
     $('in-loc').value = rec ? rec.location : '';
@@ -687,6 +773,7 @@
     var now = Date.now();
     var rec = {
       name: name, location: $('in-loc').value.trim(), fields: fields,
+      format: currentFormat || (currentRec && currentRec.format) || '',
       created: currentRec ? currentRec.created : now, updated: now
     };
     saving = true; $('btn-save').disabled = true; $('btn-save').textContent = 'Saving…';
@@ -762,7 +849,7 @@
       list.appendChild(btn);
     });
     var empty = $('list-empty');
-    empty.textContent = total === 0 ? 'No labeled codes yet. Scan one to get started.' : 'No codes match your search.';
+    empty.textContent = total === 0 ? 'No labeled barcodes yet. Scan one to get started.' : 'No barcodes match your search.';
     empty.hidden = entries.length > 0;
   }
   $('search').addEventListener('input', renderList);
@@ -780,7 +867,7 @@
 
   $('btn-export').addEventListener('click', async function () {
     var json = JSON.stringify({ version: 1, codes: Store.all() }, null, 2);
-    var filename = 'qr-labels-' + new Date().toISOString().slice(0, 10) + '.json';
+    var filename = 'barcode-labels-' + new Date().toISOString().slice(0, 10) + '.json';
     if (downloadsApi) {
       try { await downloadsApi.save({ filename: filename, data: json }); toast('Export saved'); }
       catch (e) {
@@ -809,7 +896,7 @@
         var parsed = JSON.parse(reader.result);
         var src = parsed && parsed.codes && typeof parsed.codes === 'object' ? parsed.codes : {};
         Object.keys(src).forEach(function (k) { var r = cleanRecord(src[k]); if (r) incoming[k] = r; });
-      } catch (e) { toast('That file isn’t a QR Labeler export.'); return; }
+      } catch (e) { toast('That file isn’t a Barcode Labeler export.'); return; }
       var keys = Object.keys(incoming);
       if (!keys.length) { toast('No labels found in that file.'); return; }
       var codes = Store.all(), added = 0, replaced = 0;

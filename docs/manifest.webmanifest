@@ -1,6 +1,6 @@
 {
-  "name": "QR Labeler",
-  "short_name": "QR Labeler",
+  "name": "Barcode Labeler",
+  "short_name": "Barcodes",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

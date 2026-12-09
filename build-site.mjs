@@ -18,11 +18,11 @@ const page = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Scan a QR code and see its label, or name it and note where it is.">
+<meta name="description" content="Scan a barcode and see its label, or name it and note where it is.">
 <meta name="theme-color" content="#2457d6">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="QR Labeler">
+<meta name="apple-mobile-web-app-title" content="Barcode Labeler">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -37,8 +37,8 @@ writeFileSync(new URL('index.html', out), page);
 
 // ---- Manifest ----
 writeFileSync(new URL('manifest.webmanifest', out), JSON.stringify({
-  name: 'QR Labeler',
-  short_name: 'QR Labeler',
+  name: 'Barcode Labeler',
+  short_name: 'Barcodes',
   start_url: './',
   scope: './',
   display: 'standalone',
@@ -86,20 +86,15 @@ function png(size, pixel) {
 }
 const BLUE = [0x24, 0x57, 0xd6], WHITE = [255, 255, 255];
 function iconPixel(size) {
-  const u = size / 16;
+  // White label card with barcode bars, on blue. Units are 1/32 of the icon.
+  const u = size / 32;
   const inRect = (x, y, rx, ry, rw, rh) => x >= rx * u && x < (rx + rw) * u && y >= ry * u && y < (ry + rh) * u;
-  const finders = [[3, 3], [9, 3], [3, 9]];
-  const dots = [[9, 9], [11, 9], [10, 10], [12, 11], [9, 11], [11, 12], [9, 12]];
+  // [x, width] of each dark bar, inside the card from x=7 to x=25
+  const bars = [[8.5, 1], [10, 0.5], [11, 1.5], [13, 0.5], [14, 1], [15.5, 1.5], [17.5, 0.5], [18.5, 1], [20, 0.5], [21, 1.5], [23, 0.5]];
   return (x, y) => {
-    for (const [fx, fy] of finders) {
-      if (inRect(x, y, fx, fy, 4, 4)) {
-        if (inRect(x, y, fx + 1.4, fy + 1.4, 1.2, 1.2)) return WHITE;
-        if (inRect(x, y, fx + 0.8, fy + 0.8, 2.4, 2.4)) return BLUE;
-        return WHITE;
-      }
-    }
-    for (const [dx, dy] of dots) if (inRect(x, y, dx, dy, 1.2, 1.2)) return WHITE;
-    return BLUE;
+    if (!inRect(x, y, 6, 9, 20, 14)) return BLUE;
+    for (const [bx, bw] of bars) if (inRect(x, y, bx, 11, bw, 10)) return BLUE;
+    return WHITE;
   };
 }
 for (const size of [180, 192, 512]) writeFileSync(new URL(`icon-${size}.png`, out), png(size, iconPixel(size)));
