@@ -1,11 +1,10 @@
-// Firebase web app settings for Barcode Labeler.
-// Replace these with the values from: Firebase console → Project settings → Your apps → Web app → Config.
+// Firebase web app settings for Barcode Labeler (project barcode-reader-cab20).
 // These values are not secret; the security rules in firestore.rules are what protect the data.
 export const firebaseConfig = {
-  apiKey: 'PASTE_API_KEY',
-  authDomain: 'PASTE_PROJECT_ID.firebaseapp.com',
-  projectId: 'PASTE_PROJECT_ID',
-  storageBucket: 'PASTE_PROJECT_ID.firebasestorage.app',
-  messagingSenderId: 'PASTE_SENDER_ID',
-  appId: 'PASTE_APP_ID'
+  apiKey: 'AIzaSyCFEQPwD3mb4chy8mXHbdCjSHZsxvRwBkw',
+  authDomain: 'barcode-reader-cab20.firebaseapp.com',
+  projectId: 'barcode-reader-cab20',
+  storageBucket: 'barcode-reader-cab20.firebasestorage.app',
+  messagingSenderId: '362811168464',
+  appId: '1:362811168464:web:4b5715c3bc9515028070d5'
 };
