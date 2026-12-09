@@ -1,4 +1,4 @@
-// Firebase web app settings for Barcode Labeler (project barcode-reader-cab20).
+// Firebase web app settings for Bar-reader (project barcode-reader-cab20).
 // These values are not secret; the security rules in firestore.rules are what protect the data.
 export const firebaseConfig = {
   apiKey: 'AIzaSyCFEQPwD3mb4chy8mXHbdCjSHZsxvRwBkw',

@@ -1,4 +1,4 @@
-// Barcode Labeler: scan barcodes and share labels with your company.
+// Bar-reader: scan barcodes and share labels with your company.
 // Sign-in and storage use Firebase. Security is enforced by firestore.rules on the server.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import {
@@ -1217,7 +1217,7 @@ $('import-input').addEventListener('change', (ev) => {
             format: typeof r.format === 'string' ? r.format : '', fields: cleanFields(r.fields) };
         }
       });
-    } catch (e) { toast('That file isn’t a Barcode Labeler export.'); return; }
+    } catch (e) { toast('That file isn’t a Bar-reader export.'); return; }
     if (!Object.keys(map).length) { toast('No labels found in that file.'); return; }
     const added = await importLabels(map);
     if (added !== null) toast('Imported ' + added + ' new ' + (added === 1 ? 'label' : 'labels'));

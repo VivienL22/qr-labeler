@@ -1,4 +1,4 @@
-// Barcode Labeler billing worker (Cloudflare Workers, free plan).
+// Bar-reader billing worker (Cloudflare Workers, free plan).
 //
 // Stripe calls POST /webhook whenever a subscription changes. This worker checks that the
 // request really came from Stripe, then records the company's subscription in Firestore at
@@ -19,7 +19,7 @@ const TOLERANCE_SECONDS = 300;
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname !== '/webhook') return new Response('Barcode Labeler billing', { status: 404 });
+    if (url.pathname !== '/webhook') return new Response('Bar-reader billing', { status: 404 });
     if (request.method !== 'POST') return new Response('POST only', { status: 405 });
     const body = await request.text();
     let event;

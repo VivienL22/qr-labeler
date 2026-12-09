@@ -1,4 +1,4 @@
-// Stripe links for Barcode Labeler subscriptions. None of these are secret.
+// Stripe links for Bar-reader subscriptions. None of these are secret.
 // Payment Links: Stripe Dashboard → Payment Links. Customer portal: Settings → Billing → Customer portal.
 export const billingConfig = {
   monthlyLink: '',   // e.g. https://buy.stripe.com/...

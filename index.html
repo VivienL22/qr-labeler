@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Barcode Labeler</title>
+<title>Bar-reader</title>
 <meta name="description" content="Scan a barcode and see your company's label for it, or name it and note where it is.">
 <meta name="theme-color" content="#2457d6">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Barcode Labeler">
+<meta name="apple-mobile-web-app-title" content="Bar-reader">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -137,7 +137,7 @@
 <div class="wrap">
   <header class="top">
     <div class="brand">
-      <h1>Barcode Labeler</h1>
+      <h1>Bar-reader</h1>
       <div class="company-name" id="company-name"></div>
     </div>
     <div class="account" id="account" hidden>
@@ -457,7 +457,7 @@
   setTimeout(function () {
     if (!window.__appStarted) {
       var t = document.getElementById('loading-text');
-      if (t) t.textContent = 'Barcode Labeler couldn’t load. Check your internet connection and reload the page.';
+      if (t) t.textContent = 'Bar-reader couldn’t load. Check your internet connection and reload the page.';
     }
   }, 15000);
 </script>

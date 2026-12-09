@@ -40,10 +40,10 @@ if (missingList.length) console.warn('Legal pages still have blanks (fill in leg
 if (process.argv.includes('--github-redirect')) {
   const docs = new URL('docs/', here);
   mkdirSync(docs, { recursive: true });
-  const redirect = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Barcode Labeler has moved</title>
+  const redirect = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Bar-reader has moved</title>
 <meta http-equiv="refresh" content="0; url=${SITE_URL}"><link rel="canonical" href="${SITE_URL}">
 <meta name="viewport" content="width=device-width, initial-scale=1"></head>
-<body style="font:16px system-ui,sans-serif;padding:24px">Barcode Labeler has moved to <a href="${SITE_URL}">${SITE_URL}</a>.
+<body style="font:16px system-ui,sans-serif;padding:24px">Bar-reader has moved to <a href="${SITE_URL}">${SITE_URL}</a>.
 <script>location.replace(${JSON.stringify(SITE_URL)} + location.search + location.hash);</script></body></html>\n`;
   writeFileSync(new URL('index.html', docs), redirect);
   writeFileSync(new URL('404.html', docs), redirect);
@@ -51,8 +51,8 @@ if (process.argv.includes('--github-redirect')) {
 
 // ---- Manifest ----
 writeFileSync(new URL('manifest.webmanifest', out), JSON.stringify({
-  name: 'Barcode Labeler',
-  short_name: 'Barcodes',
+  name: 'Bar-reader',
+  short_name: 'Bar-reader',
   start_url: './',
   scope: './',
   display: 'standalone',
