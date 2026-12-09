@@ -1,16 +1,52 @@
-// Builds the website in ./docs (served by GitHub Pages): the page, its script, its Firebase config, icons and manifest.
+// Builds the website into ./site (deployed to Cloudflare from site-host/): the app, its configs,
+// the legal pages, icons and manifest.
 // The claude.ai version lives in ./claude-artifact and is published separately.
-// Usage: node build-site.mjs
+// Usage: node build-site.mjs              build ./site
+//        node build-site.mjs --github-redirect   also make ./docs (GitHub Pages) send visitors to the new address
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 
+const SITE_URL = 'https://barcode-labeler.barcode-labeler-billing.workers.dev/';
 const here = new URL('.', import.meta.url);
-const out = new URL('docs/', here);
+const out = new URL('site/', here);
 mkdirSync(out, { recursive: true });
 
-// ---- Page: index.html, app.js and firebase-config.js are served as-is ----
+// ---- App: served as-is ----
 for (const f of ['index.html', 'app.js', 'firebase-config.js', 'billing-config.js']) {
   writeFileSync(new URL(f, out), readFileSync(new URL(f, here)));
+}
+
+// ---- Legal pages: legal/*.html bodies wrapped in legal/_layout.html, blanks from legal/config.json ----
+const legal = JSON.parse(readFileSync(new URL('legal/config.json', here), 'utf8'));
+const layout = readFileSync(new URL('legal/_layout.html', here), 'utf8');
+const missing = (what) => `<span class="missing">[${what}]</span>`;
+const missingList = [];
+for (const page of ['terms', 'privacy', 'refunds']) {
+  let body = readFileSync(new URL(`legal/${page}.html`, here), 'utf8');
+  const title = body.match(/<!-- TITLE: (.*?) -->/)[1];
+  body = body.replace(/<!-- TITLE: .*? -->\r?\n?/, '');
+  const email = legal.contactEmail.trim(), operator = legal.operator.trim(), state = legal.state.trim();
+  body = body
+    .replace(/<a href="mailto:\{\{EMAIL\}\}">\{\{EMAIL\}\}<\/a>/g, email ? `<a href="mailto:${email}">${email}</a>` : missing('contact email'))
+    .replace(/\{\{OPERATOR\}\}/g, operator || missing('your name or business name'))
+    .replace(/\{\{STATE\}\}/g, state || missing('your state'));
+  if (/\{\{/.test(body)) throw new Error('Unfilled placeholder in legal/' + page + '.html');
+  if (body.includes('class="missing"')) missingList.push(page);
+  writeFileSync(new URL(page + '.html', out), layout.replace(/\{\{TITLE\}\}/g, title).replace('{{UPDATED}}', legal.updated).replace('{{BODY}}', body));
+}
+if (missingList.length) console.warn('Legal pages still have blanks (fill in legal/config.json): ' + missingList.join(', '));
+
+// ---- Old GitHub Pages address: send visitors to the new site ----
+if (process.argv.includes('--github-redirect')) {
+  const docs = new URL('docs/', here);
+  mkdirSync(docs, { recursive: true });
+  const redirect = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Barcode Labeler has moved</title>
+<meta http-equiv="refresh" content="0; url=${SITE_URL}"><link rel="canonical" href="${SITE_URL}">
+<meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="font:16px system-ui,sans-serif;padding:24px">Barcode Labeler has moved to <a href="${SITE_URL}">${SITE_URL}</a>.
+<script>location.replace(${JSON.stringify(SITE_URL)} + location.search + location.hash);</script></body></html>\n`;
+  writeFileSync(new URL('index.html', docs), redirect);
+  writeFileSync(new URL('404.html', docs), redirect);
 }
 
 // ---- Manifest ----
@@ -77,4 +113,4 @@ function iconPixel(size) {
 }
 for (const size of [180, 192, 512]) writeFileSync(new URL(`icon-${size}.png`, out), png(size, iconPixel(size)));
 
-console.log('Built docs/: index.html, app.js, firebase-config.js, manifest.webmanifest, icon-180.png, icon-192.png, icon-512.png');
+console.log('Built site/: app, configs, terms/privacy/refunds pages, manifest and icons' + (process.argv.includes('--github-redirect') ? '; docs/ now redirects to ' + SITE_URL : ''));

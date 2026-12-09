@@ -3,7 +3,7 @@
 export const billingConfig = {
   monthlyLink: '',   // e.g. https://buy.stripe.com/...
   yearlyLink: '',
-  portalLink: '',    // e.g. https://billing.stripe.com/p/login/...
+  portalLink: 'https://billing.stripe.com/p/login/test_cNi8wP7fbbn46AXgZX33W00',
   monthlyPrice: '$12 / month',
   yearlyPrice: '$120 / year'
 };

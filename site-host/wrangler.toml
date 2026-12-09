@@ -1,0 +1,9 @@
+# Hosts the built website (../site) as static files on Cloudflare (free plan).
+# Deploy: node build-site.mjs, then (in this folder) npx wrangler deploy
+name = "barcode-labeler"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[assets]
+directory = "../site"
+not_found_handling = "404-page"

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}} · Barcode Labeler</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f5f6f8; --text:#1b1f27; --muted:#5b6474; --card:#fff; --accent:#2457d6; --border:#d8dce3; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1115; --text:#e8eaef; --muted:#a2a9b6; --card:#171a21; --accent:#6b93ff; --border:#2f343e; } }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:720px; margin:0 auto; padding:24px 16px 64px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:20px 22px; }
+  h1 { font-size:1.6rem; margin:0 0 4px; } h2 { font-size:1.1rem; margin:26px 0 6px; }
+  a { color:var(--accent); } .muted { color:var(--muted); font-size:.9rem; }
+  .missing { background:#fff3bf; color:#5c4400; padding:0 4px; border-radius:4px; }
+  nav { margin-bottom:14px; font-size:.95rem; }
+</style>
+</head>
+<body>
+<main>
+  <nav><a href="./">← Back to Barcode Labeler</a></nav>
+  <div class="card">
+    <h1>{{TITLE}}</h1>
+    <p class="muted">Last updated {{UPDATED}}</p>
+{{BODY}}
+  </div>
+  <p class="muted" style="text-align:center;margin-top:20px"><a href="terms.html">Terms</a> · <a href="privacy.html">Privacy</a> · <a href="refunds.html">Refunds &amp; cancellation</a></p>
+</main>
+</body>
+</html>

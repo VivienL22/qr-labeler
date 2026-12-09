@@ -3,7 +3,8 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import {
   getAuth, connectAuthEmulator, onAuthStateChanged, signInWithEmailAndPassword,
-  createUserWithEmailAndPassword, updateProfile, sendPasswordResetEmail, signOut
+  createUserWithEmailAndPassword, updateProfile, sendPasswordResetEmail, signOut,
+  deleteUser, reauthenticateWithCredential, EmailAuthProvider
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import {
   getFirestore, connectFirestoreEmulator, doc, collection, getDoc, getDocs, setDoc, updateDoc,
@@ -112,6 +113,7 @@ if (configured) {
 const SCREENS = ['screen-loading', 'screen-setup', 'screen-auth', 'screen-company', 'screen-app'];
 function showScreen(id) {
   SCREENS.forEach((s) => { $(s).hidden = s !== id; });
+  $('delete-account').hidden = true;
   if (id !== 'screen-app') stopCamera();
   window.scrollTo(0, 0);
 }
@@ -150,6 +152,11 @@ function resetCompanyState() {
   S.companyId = null; S.companyName = ''; S.role = null; S.members = []; S.labels = new Map();
   S.companyCreated = 0; S.companyLoaded = false; S.billing = null; S.billingLoaded = false; S.serverLocked = false;
   $('billing-banner').hidden = true;
+  // Don't leave the previous person's data in the page (shared devices).
+  ['show-name', 'show-loc', 'show-content', 'show-meta', 'edit-content', 'list', 'members', 'invite-code'].forEach((id) => { $(id).textContent = ''; });
+  $('show-table').querySelector('tbody').textContent = '';
+  $('rows').textContent = '';
+  $('search').value = '';
   $('company-name').textContent = '';
   updateCount();
 }
@@ -255,6 +262,7 @@ async function loadSession(user) {
   if (token !== sessionToken) return;
   if (profile && profile.name) S.name = profile.name;
   $('account-name').textContent = myName();
+  $('account-email').textContent = 'Signed in as ' + (user.email || '') + '.';
   if (!profile || !profile.companyId) { showCompanyScreen(''); return; }
   enterCompany(profile.companyId, token);
 }
@@ -367,6 +375,7 @@ function startCompanyListeners(cid, token) {
     S.companyLoaded = true;
     $('company-name').textContent = S.companyName;
     $('leave-company-name').textContent = S.companyName;
+    document.querySelectorAll('.dc-name').forEach((el) => { el.textContent = S.companyName; });
     renderRoleText();
     refreshAccess(token);
   }, () => {}));
@@ -541,6 +550,8 @@ function applyRole() {
   $('btn-leave').hidden = isAdmin();
   $('confirm-leave').hidden = true;
   $('admin-leave-note').hidden = !isAdmin();
+  $('delete-company-card').hidden = !isAdmin();
+  $('confirm-delete-company').hidden = true;
   renderRoleText();
   renderMembers();
   if (isAdmin() && currentView === 'team') loadInviteCode();
@@ -1213,6 +1224,120 @@ $('import-input').addEventListener('change', (ev) => {
   };
   reader.onerror = () => toast('Couldn’t read that file.');
   reader.readAsText(file);
+});
+
+// ---------- Delete my account ----------
+let screenBeforeDelete = null;
+function openDeleteAccount() {
+  screenBeforeDelete = SCREENS.find((id) => !$(id).hidden) || 'screen-auth';
+  const adminHere = S.companyId && isAdmin();
+  const others = S.members.filter((m) => m.id !== (S.user && S.user.uid));
+  let text;
+  if (adminHere && others.length) {
+    text = 'You\u2019re an admin of ' + (S.companyName || 'your company') + '. Before deleting your account, make someone else an admin and ask them to remove you, or delete the company on the Team tab.';
+  } else if (adminHere) {
+    text = 'You\u2019re the only person in ' + (S.companyName || 'your company') + '. Delete the company on the Team tab first, then delete your account.';
+  } else if (S.companyId) {
+    text = 'This removes you from ' + (S.companyName || 'your company') + ' and permanently deletes your sign-in and profile. Labels you added stay with the company. This can\u2019t be undone.';
+  } else {
+    text = 'This permanently deletes your sign-in and profile. This can\u2019t be undone.';
+  }
+  $('delete-account-text').textContent = text;
+  $('form-delete-account').hidden = !!adminHere;
+  $('da-password').value = '';
+  setMsg('da-msg', '');
+  stopCamera();
+  $(screenBeforeDelete).hidden = true;
+  $('delete-account').hidden = false;
+  window.scrollTo(0, 0);
+  if (!adminHere) $('da-password').focus();
+}
+function closeDeleteAccount() {
+  $('delete-account').hidden = true;
+  if (screenBeforeDelete) $(screenBeforeDelete).hidden = false;
+}
+document.querySelectorAll('[data-delete-account]').forEach((b) => b.addEventListener('click', openDeleteAccount));
+$('da-cancel').addEventListener('click', closeDeleteAccount);
+$('form-delete-account').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const pw = $('da-password').value;
+  if (!pw) { setMsg('da-msg', 'Enter your password.', 'error'); return; }
+  const user = auth.currentUser;
+  if (!user) return;
+  const done = busyButton($('da-submit'), 'Deleting\u2026');
+  setMsg('da-msg', '');
+  try {
+    await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, pw));
+  } catch (e) {
+    setMsg('da-msg', authError(e), 'error'); done(); return;
+  }
+  const cid = S.companyId;
+  S.leaving = true;
+  sessionToken++;            // stop listeners from reacting to our own deletes
+  stopListeners();
+  try {
+    const b = writeBatch(db);
+    if (cid && !isAdmin()) b.delete(doc(db, 'companies', cid, 'members', user.uid));
+    b.delete(doc(db, 'users', user.uid));
+    await b.commit();
+    await deleteUser(user);
+    $('da-password').value = '';
+    $('delete-account').hidden = true;
+    toast('Your account was deleted.');
+  } catch (e) {
+    setMsg('da-msg', 'Couldn\u2019t delete your account. ' + dbError(e) + ' Reload the page and try again.', 'error');
+  } finally { S.leaving = false; done(); }
+});
+
+// ---------- Delete company (admins) ----------
+$('btn-delete-company').addEventListener('click', () => {
+  $('dc-confirm').value = '';
+  setMsg('delete-company-msg', '');
+  $('confirm-delete-company').hidden = false;
+  $('dc-confirm').focus();
+});
+$('btn-delete-company-no').addEventListener('click', () => { $('confirm-delete-company').hidden = true; });
+$('btn-delete-company-yes').addEventListener('click', async () => {
+  if (!isAdmin() || !S.companyId) return;
+  if ($('dc-confirm').value.trim() !== S.companyName.trim()) {
+    setMsg('delete-company-msg', 'Type the company name exactly as shown to confirm.', 'error'); return;
+  }
+  const b0 = S.billing || {};
+  if (ACTIVE_STATUSES.includes(b0.status) && !b0.cancelAtPeriodEnd) {
+    setMsg('delete-company-msg', 'Cancel the subscription first (Manage billing above) so you aren\u2019t charged again, then delete the company.', 'error');
+    return;
+  }
+  const done = busyButton($('btn-delete-company-yes'), 'Deleting\u2026');
+  const cid = S.companyId, name = S.companyName, uid = S.user.uid;
+  S.leaving = true;
+  sessionToken++;
+  stopListeners();
+  let labelsLeft = false;
+  try {
+    const refs = [];
+    try {
+      (await getDocs(collection(db, 'companies', cid, 'labels'))).docs.forEach((d) => refs.push(d.ref));
+    } catch (e) {
+      if (e && e.code === 'permission-denied') labelsLeft = true; else throw e;
+    }
+    (await getDocs(query(collection(db, 'invites'), where('companyId', '==', cid)))).docs.forEach((d) => refs.push(d.ref));
+    (await getDocs(collection(db, 'companies', cid, 'members'))).docs.forEach((d) => { if (d.id !== uid) refs.push(d.ref); });
+    for (let i = 0; i < refs.length; i += 400) {
+      const b = writeBatch(db);
+      refs.slice(i, i + 400).forEach((r) => b.delete(r));
+      await b.commit();
+    }
+    const last = writeBatch(db);
+    last.delete(doc(db, 'companies', cid, 'members', uid));
+    last.delete(doc(db, 'companies', cid));
+    last.set(doc(db, 'users', uid), { email: myEmail(), name: myName(), companyId: null });
+    await last.commit();
+    showCompanyScreen(labelsLeft
+      ? 'Deleted ' + name + '. Its labels are locked because the subscription ended, so they couldn\u2019t be removed from here; they can no longer be opened by anyone. To have them erased too, use the contact address in the Privacy Policy.'
+      : 'Deleted ' + name + ' and all of its labels.');
+  } catch (e) {
+    toast('Couldn\u2019t finish deleting the company. ' + dbError(e) + ' Reload the page and try again.');
+  } finally { S.leaving = false; done(); }
 });
 
 // ---------- Start (last, so everything above is defined) ----------

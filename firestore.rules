@@ -16,7 +16,7 @@ rules_version = '2';
 // when a trial or subscription ends; labels come back as soon as the company subscribes.
 //
 // Members: read everything in their company, add and edit labels, leave.
-// Admins: also delete labels, change roles, remove people, replace invite codes.
+// Admins: also delete labels, change roles, remove people, replace invite codes, delete the company.
 // Nobody outside a company can read or write anything in it.
 
 service cloud.firestore {
@@ -73,7 +73,8 @@ service cloud.firestore {
         && (request.resource.data.companyId == null
             || (request.resource.data.companyId is string
                 && existsAfter(memberPath(request.resource.data.companyId, userId))));
-      allow delete: if false;
+      // People can delete their own profile when they delete their account.
+      allow delete: if signedIn() && me() == userId;
     }
 
     match /companies/{cid} {
@@ -88,7 +89,8 @@ service cloud.firestore {
       allow update: if isAdmin(cid)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
         && text(request.resource.data.name, 1, 80);
-      allow delete: if false;
+      // Admins can delete the company (the app removes its labels, invites and members first).
+      allow delete: if isAdmin(cid);
 
       match /members/{memberId} {
         allow read: if isMember(cid);
@@ -116,7 +118,9 @@ service cloud.firestore {
         // Admins remove other people; members may leave. Admins can't remove themselves,
         // so a company always keeps at least one admin.
         allow delete: if (isAdmin(cid) && memberId != me())
-          || (signedIn() && memberId == me() && resource.data.role == 'member');
+          || (signedIn() && memberId == me() && resource.data.role == 'member')
+          // The last step of deleting a company removes the admin together with the company.
+          || (isAdmin(cid) && memberId == me() && !existsAfter(companyPath(cid)));
       }
 
       match /labels/{labelId} {

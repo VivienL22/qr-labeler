@@ -12,3 +12,6 @@ billing-worker/.wrangler/
 billing-worker/.dev.vars
 *service-account*.json
 *firebase-adminsdk*.json
+site/
+.wrangler/
+**/.wrangler/

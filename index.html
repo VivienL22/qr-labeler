@@ -106,6 +106,10 @@
   .form-msg { font-size: .92rem; margin-top: 10px; min-height: 1.3em; }
   .form-msg.error { color: var(--danger); }
   .form-msg.ok { color: var(--ok); }
+  .legal-links { text-align: center; font-size: .85rem; margin-top: 28px; color: var(--muted); }
+  .legal-links a { color: var(--muted); margin: 0 6px; }
+  .fine { font-size: .82rem; color: var(--muted); margin: 10px 0 0; }
+  .fine a { color: inherit; }
   .billing-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
   .billing-banner.warn { background: var(--danger-bg); }
   .plans { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-top: 12px; }
@@ -183,6 +187,7 @@
           <input type="password" id="su-password" autocomplete="new-password" minlength="8" required>
         </label>
         <button type="submit" class="btn primary block" id="su-submit">Create account</button>
+        <p class="fine">By creating an account you agree to the <a href="terms.html" target="_blank" rel="noopener">Terms of Service</a> and <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a>.</p>
         <p class="hint" style="margin:10px 0 0">After you create your account, you'll join your company with an invite code or start a new one.</p>
       </form>
 
@@ -221,6 +226,10 @@
       <button type="submit" class="btn" id="create-submit">Create company</button>
       <div class="form-msg" id="create-msg" role="alert"></div>
     </form>
+    <div class="card" id="nocompany-account">
+      <h2>Your account</h2>
+      <button class="btn danger" data-delete-account>Delete my account</button>
+    </div>
   </section>
 
   <!-- THE APP -->
@@ -246,6 +255,7 @@
           <button class="btn" data-plan="yearly"><span>Yearly</span><small class="plan-price" data-plan-price="yearly"></small></button>
         </div>
         <button class="btn" id="btn-paywall-manage" hidden>Manage billing</button>
+        <p class="fine renewal-text" id="paywall-renewal">Subscriptions renew automatically at the price shown until you cancel. Cancel any time in Manage billing; you keep access until the end of the period you paid for. By subscribing you agree to the <a href="terms.html" target="_blank" rel="noopener">Terms</a> and <a href="refunds.html" target="_blank" rel="noopener">Refund &amp; Cancellation Policy</a>.</p>
         <div class="form-msg" id="paywall-msg" role="status"></div>
         <p class="muted" style="font-size:.88rem">Your labels are kept safe and come back as soon as the subscription is active.</p>
       </div>
@@ -359,6 +369,7 @@
           <button class="btn" data-plan="yearly"><span>Yearly</span><small class="plan-price" data-plan-price="yearly"></small></button>
         </div>
         <button class="btn" id="btn-manage-billing" hidden>Manage billing</button>
+        <p class="fine renewal-text" id="billing-renewal">Subscriptions renew automatically at the price shown until you cancel. Cancel any time in Manage billing; you keep access until the end of the period you paid for. By subscribing you agree to the <a href="terms.html" target="_blank" rel="noopener">Terms</a> and <a href="refunds.html" target="_blank" rel="noopener">Refund &amp; Cancellation Policy</a>.</p>
         <div class="form-msg" id="billing-msg" role="status"></div>
       </div>
       <div class="card" id="invite-card" hidden>
@@ -397,8 +408,47 @@
         </div>
         <p class="muted" id="admin-leave-note" hidden>Admins can't leave the company. To step away, make someone else an admin and ask them to remove you.</p>
       </div>
+      <div class="card" id="delete-company-card" hidden>
+        <h2>Delete company</h2>
+        <p class="muted">Permanently deletes <strong class="dc-name"></strong>: every label, the invite code and everyone's membership. People keep their own accounts. This can't be undone.</p>
+        <button class="btn danger" id="btn-delete-company">Delete company</button>
+        <div class="confirm" id="confirm-delete-company" hidden>
+          <p>Type the company name, <strong class="dc-name"></strong>, to confirm.</p>
+          <input type="text" id="dc-confirm" autocomplete="off" aria-label="Company name to confirm">
+          <div class="row">
+            <button class="btn danger-solid" id="btn-delete-company-yes">Delete everything</button>
+            <button class="btn" id="btn-delete-company-no">Cancel</button>
+          </div>
+        </div>
+        <div class="form-msg" id="delete-company-msg" role="alert"></div>
+      </div>
+      <div class="card">
+        <h2>Your account</h2>
+        <p class="muted" id="account-email"></p>
+        <button class="btn danger" data-delete-account>Delete my account</button>
+      </div>
     </section>
   </section>
+
+  <!-- DELETE ACCOUNT (shown over the current screen) -->
+  <section class="card" id="delete-account" hidden>
+    <h2>Delete your account</h2>
+    <p id="delete-account-text">This permanently deletes your sign-in and profile. This can't be undone.</p>
+    <form id="form-delete-account" novalidate>
+      <label class="field">Enter your password to confirm
+        <input type="password" id="da-password" autocomplete="current-password">
+      </label>
+      <div class="row">
+        <button type="submit" class="btn danger-solid" id="da-submit">Delete my account</button>
+        <button type="button" class="btn" id="da-cancel">Cancel</button>
+      </div>
+      <div class="form-msg" id="da-msg" role="alert"></div>
+    </form>
+  </section>
+
+  <footer class="legal-links">
+    <a href="terms.html">Terms</a> · <a href="privacy.html">Privacy</a> · <a href="refunds.html">Refunds &amp; cancellation</a>
+  </footer>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 

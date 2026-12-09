@@ -276,3 +276,36 @@ test('a company cannot be created with a backdated or future start date', async 
   b.set(doc(db, 'companies', 'z', 'members', 'zed'), { email: email('zed'), name: 'zed', role: 'admin', joinedAt: serverTimestamp() });
   await assertFails(b.commit());
 });
+
+// ---------- Deleting accounts and companies ----------
+test('people can delete their own profile, not anyone else\u2019s', async () => {
+  await seed();
+  await assertFails(deleteDoc(doc(ctx('bob'), 'users', 'alice')));
+  await assertSucceeds(deleteDoc(doc(ctx('dave'), 'users', 'dave')));
+});
+test('only an admin can delete the company; members and outsiders cannot', async () => {
+  await seed();
+  await assertFails(deleteDoc(doc(ctx('bob'), 'companies', 'acme')));
+  await assertFails(deleteDoc(doc(ctx('carol'), 'companies', 'acme')));
+  await assertSucceeds(deleteDoc(doc(ctx('alice'), 'companies', 'acme')));
+});
+test('an admin can remove themselves only together with the company', async () => {
+  await seed();
+  await assertFails(deleteDoc(doc(ctx('alice'), 'companies', 'acme', 'members', 'alice')));
+  const db = ctx('alice');
+  // the app's sequence: others first, then the admin + company + profile together
+  await assertSucceeds(deleteDoc(doc(db, 'companies', 'acme', 'members', 'bob')));
+  const b = writeBatch(db);
+  b.delete(doc(db, 'companies', 'acme', 'members', 'alice'));
+  b.delete(doc(db, 'companies', 'acme'));
+  b.set(doc(db, 'users', 'alice'), { email: email('alice'), name: 'alice', companyId: null });
+  await assertSucceeds(b.commit());
+});
+test('a member cannot delete the company even in a batch with their own membership', async () => {
+  await seed();
+  const db = ctx('bob');
+  const b = writeBatch(db);
+  b.delete(doc(db, 'companies', 'acme', 'members', 'bob'));
+  b.delete(doc(db, 'companies', 'acme'));
+  await assertFails(b.commit());
+});
