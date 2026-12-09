@@ -4,3 +4,6 @@ Thumbs.db
 test/node_modules/
 *.log
 .firebase/
+functions/node_modules/
+functions/.secret.local
+functions/.runtimeconfig.json

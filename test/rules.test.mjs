@@ -220,3 +220,59 @@ test('admins replace codes; members and outsiders cannot make or delete codes', 
   await assertFails(joinBatch(ctx('dave'), 'dave', 'acme', 'ACME2345').commit());
   await assertSucceeds(joinBatch(ctx('dave'), 'dave', 'acme', 'NEWC2345').commit());
 });
+
+// ---------- Trial and subscription ----------
+async function ageCompany(cid, days) {
+  await env.withSecurityRulesDisabled(async (c) => {
+    await updateDoc(doc(c.firestore(), 'companies', cid), { createdAt: new Date(Date.now() - days * 86400000) });
+  });
+}
+async function setBilling(cid, status) {
+  await env.withSecurityRulesDisabled(async (c) => {
+    await setDoc(doc(c.firestore(), 'billing', cid), { status, customerId: 'cus_test' });
+  });
+}
+test('during the 14-day trial labels work; after it they are locked', async () => {
+  await seed();
+  await assertSucceeds(setDoc(doc(ctx('bob'), 'companies', 'acme', 'labels', 'l1'), label('bob')));
+  await ageCompany('acme', 13);
+  await assertSucceeds(getDocs(collection(ctx('bob'), 'companies', 'acme', 'labels')));
+  await ageCompany('acme', 15);
+  await assertFails(getDocs(collection(ctx('bob'), 'companies', 'acme', 'labels')));
+  await assertFails(getDoc(doc(ctx('alice'), 'companies', 'acme', 'labels', 'l1')));
+  await assertFails(setDoc(doc(ctx('bob'), 'companies', 'acme', 'labels', 'l2'), label('bob', 'x')));
+  await assertFails(updateDoc(doc(ctx('bob'), 'companies', 'acme', 'labels', 'l1'),
+    { name: 'n', updated: serverTimestamp(), updatedBy: 'bob', updatedByName: 'bob' }));
+  // The team, the company and billing stay readable so people can see what to do.
+  await assertSucceeds(getDoc(doc(ctx('bob'), 'companies', 'acme')));
+  await assertSucceeds(getDocs(collection(ctx('bob'), 'companies', 'acme', 'members')));
+});
+test('an active, trialing or past-due subscription unlocks labels; ended ones do not', async () => {
+  await seed();
+  await ageCompany('acme', 30);
+  for (const status of ['active', 'trialing', 'past_due']) {
+    await setBilling('acme', status);
+    await assertSucceeds(getDocs(collection(ctx('bob'), 'companies', 'acme', 'labels')));
+  }
+  await assertSucceeds(setDoc(doc(ctx('bob'), 'companies', 'acme', 'labels', 'l1'), label('bob')));
+  for (const status of ['canceled', 'unpaid', 'incomplete', 'incomplete_expired', 'paused']) {
+    await setBilling('acme', status);
+    await assertFails(getDocs(collection(ctx('bob'), 'companies', 'acme', 'labels')));
+  }
+});
+test('nobody can grant themselves a subscription, and only members can see billing', async () => {
+  await seed();
+  await assertFails(setDoc(doc(ctx('alice'), 'billing', 'acme'), { status: 'active' }));
+  await setBilling('acme', 'canceled');
+  await assertFails(updateDoc(doc(ctx('alice'), 'billing', 'acme'), { status: 'active' }));
+  await assertSucceeds(getDoc(doc(ctx('bob'), 'billing', 'acme')));
+  await assertFails(getDoc(doc(ctx('carol'), 'billing', 'acme')));
+  await assertFails(getDoc(doc(anon(), 'billing', 'acme')));
+});
+test('a company cannot be created with a backdated or future start date', async () => {
+  const db = ctx('zed');
+  const b = writeBatch(db);
+  b.set(doc(db, 'companies', 'z'), { name: 'Z', createdBy: 'zed', createdAt: new Date(Date.now() + 365 * 86400000) });
+  b.set(doc(db, 'companies', 'z', 'members', 'zed'), { email: email('zed'), name: 'zed', role: 'admin', joinedAt: serverTimestamp() });
+  await assertFails(b.commit());
+});

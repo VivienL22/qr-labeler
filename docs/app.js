@@ -9,6 +9,7 @@ import {
   getFirestore, connectFirestoreEmulator, doc, collection, getDoc, getDocs, setDoc, updateDoc,
   deleteDoc, writeBatch, onSnapshot, query, where, serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
+import { getFunctions, connectFunctionsEmulator, httpsCallable } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
 import { firebaseConfig } from './firebase-config.js';
 
 window.__appStarted = true;
@@ -94,14 +95,16 @@ const params = new URLSearchParams(location.search);
 const useEmulator = ['localhost', '127.0.0.1'].includes(location.hostname) && params.has('emulator');
 const configured = useEmulator || (firebaseConfig && typeof firebaseConfig.apiKey === 'string' && !/^PASTE/.test(firebaseConfig.apiKey));
 
-let auth = null, db = null;
+let auth = null, db = null, functions = null;
 if (configured) {
   const app = initializeApp(useEmulator
     ? { apiKey: 'demo-key', authDomain: 'demo-barcode-labeler.firebaseapp.com', projectId: 'demo-barcode-labeler', appId: 'demo-app' }
     : firebaseConfig);
   auth = getAuth(app);
   db = getFirestore(app);
+  functions = getFunctions(app, 'us-central1');
   if (useEmulator) {
+    connectFunctionsEmulator(functions, '127.0.0.1', 5001);
     connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
     connectFirestoreEmulator(db, '127.0.0.1', 8080);
   }
@@ -125,8 +128,16 @@ const S = {
   members: [],           // [{ id, email, name, role }]
   labels: new Map(),     // content -> label record
   unsubs: [],
-  leaving: false
+  leaving: false,
+  companyCreated: 0,     // ms; the free trial runs 14 days from here
+  companyLoaded: false,
+  billing: null,         // billing/{cid}, written by the server from Stripe
+  billingLoaded: false,
+  serverLocked: false,   // the server refused labels (trial over, no subscription)
+  labelsUnsub: null
 };
+const TRIAL_DAYS = 14;
+const ACTIVE_STATUSES = ['active', 'trialing', 'past_due'];
 function myName() { return (S.name || (S.user && S.user.displayName) || (S.user && S.user.email ? S.user.email.split('@')[0] : '') || 'Someone').slice(0, 80); }
 function myEmail() { return S.user ? S.user.email : ''; }
 function isAdmin() { return S.role === 'admin'; }
@@ -134,10 +145,13 @@ function isAdmin() { return S.role === 'admin'; }
 function stopListeners() {
   S.unsubs.forEach((u) => { try { u(); } catch (e) { /* already stopped */ } });
   S.unsubs = [];
+  stopLabels();
 }
 function resetCompanyState() {
   stopListeners();
   S.companyId = null; S.companyName = ''; S.role = null; S.members = []; S.labels = new Map();
+  S.companyCreated = 0; S.companyLoaded = false; S.billing = null; S.billingLoaded = false; S.serverLocked = false;
+  $('billing-banner').hidden = true;
   $('company-name').textContent = '';
   updateCount();
 }
@@ -323,6 +337,7 @@ function enterCompany(cid, token, opts) {
   stopListeners();
   S.companyId = cid;
   S.labels = new Map();
+  S.companyLoaded = false; S.billingLoaded = false; S.serverLocked = false; S.billing = null;
   let first = true;
   setSync('Loading labels…');
 
@@ -348,23 +363,39 @@ function enterCompany(cid, token, opts) {
 function startCompanyListeners(cid, token) {
   S.unsubs.push(onSnapshot(doc(db, 'companies', cid), (snap) => {
     if (token !== sessionToken) return;
-    S.companyName = snap.exists() ? snap.data().name : '';
+    const d = snap.exists() ? snap.data({ serverTimestamps: 'estimate' }) : {};
+    S.companyName = d.name || '';
+    S.companyCreated = tsMillis(d.createdAt);
+    S.companyLoaded = true;
     $('company-name').textContent = S.companyName;
     $('leave-company-name').textContent = S.companyName;
     renderRoleText();
+    refreshAccess(token);
   }, () => {}));
+
+  S.unsubs.push(onSnapshot(doc(db, 'billing', cid), (snap) => {
+    if (token !== sessionToken) return;
+    S.billing = snap.exists() ? snap.data({ serverTimestamps: 'estimate' }) : null;
+    S.billingLoaded = true;
+    S.serverLocked = false; // billing changed: let the server decide again
+    refreshAccess(token);
+  }, () => { S.billingLoaded = true; refreshAccess(token); }));
 
   S.unsubs.push(onSnapshot(collection(db, 'companies', cid, 'members'), (snap) => {
     if (token !== sessionToken) return;
     S.members = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
       .sort((a, b) => (a.role === b.role ? String(a.name).localeCompare(String(b.name)) : a.role === 'admin' ? -1 : 1));
     renderMembers();
+    renderBilling();
   }, () => {}));
+}
 
+function startLabels(cid, token) {
+  if (S.labelsUnsub) return;
   let loaded = false;
-  const timer = setTimeout(() => { if (!loaded) setSync('Can’t reach the server right now. Labels may be out of date.', true); }, 10000);
-  S.unsubs.push(() => clearTimeout(timer));
-  S.unsubs.push(onSnapshot(collection(db, 'companies', cid, 'labels'), (snap) => {
+  setSync('Loading labels…');
+  const timer = setTimeout(() => { if (!loaded) setSync('Can\u2019t reach the server right now. Labels may be out of date.', true); }, 10000);
+  const unsub = onSnapshot(collection(db, 'companies', cid, 'labels'), { includeMetadataChanges: true }, (snap) => {
     if (token !== sessionToken) return;
     const next = new Map();
     snap.docs.forEach((d) => {
@@ -382,9 +413,153 @@ function startCompanyListeners(cid, token) {
   }, (e) => {
     if (token !== sessionToken) return;
     clearTimeout(timer);
-    setSync('Labels stopped updating. ' + dbError(e) + ' Reload the page to reconnect.', true);
-  }));
+    S.labelsUnsub = null;
+    if (e && e.code === 'permission-denied') {
+      // The server says this company has no trial or subscription right now.
+      S.serverLocked = true;
+      setSync('');
+      refreshAccess(token);
+    } else {
+      setSync('Labels stopped updating. ' + dbError(e) + ' Reload the page to reconnect.', true);
+    }
+  });
+  S.labelsUnsub = () => { clearTimeout(timer); unsub(); };
 }
+function stopLabels() {
+  if (S.labelsUnsub) { try { S.labelsUnsub(); } catch (e) { /* already stopped */ } }
+  S.labelsUnsub = null;
+}
+
+// ---------- Subscription ----------
+function accessState() {
+  const b = S.billing || {};
+  const trialEnd = S.companyCreated + TRIAL_DAYS * 86400000;
+  if (ACTIVE_STATUSES.includes(b.status)) return { state: 'subscribed', trialEnd };
+  const msLeft = trialEnd - Date.now();
+  if (S.companyCreated && msLeft > 0 && !S.serverLocked) return { state: 'trial', trialEnd, daysLeft: Math.max(1, Math.ceil(msLeft / 86400000)) };
+  return { state: 'locked', trialEnd };
+}
+function isLocked() { return S.companyLoaded && S.billingLoaded && accessState().state === 'locked'; }
+
+let accessToken = 0;
+function refreshAccess(token) {
+  if (token !== undefined) accessToken = token;
+  if (!S.companyId || !S.companyLoaded || !S.billingLoaded || accessToken !== sessionToken) return;
+  const locked = isLocked();
+  if (!locked && !S.labelsUnsub) startLabels(S.companyId, accessToken);
+  if (locked && S.labelsUnsub) { stopLabels(); S.labels = new Map(); updateCount(); setSync(''); }
+  renderBilling();
+  if (!$('screen-app').hidden) {
+    if (locked && ['scan', 'list', 'detail'].includes(currentView)) showView(currentView);
+    else if (!locked && currentView === 'paywall') showView('scan');
+  }
+}
+setInterval(() => refreshAccess(), 60000); // a trial can run out while the page is open
+
+function fmtDay(ms) { try { return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); } catch (e) { return ''; } }
+function adminNames() {
+  return S.members.filter((m) => m.role === 'admin').map((m) => m.name || m.email).join(', ') || 'your admin';
+}
+
+function renderBilling() {
+  if (!S.companyId || !S.companyLoaded || !S.billingLoaded) return;
+  const a = accessState(), b = S.billing || {}, admin = isAdmin();
+  const planName = b.plan === 'yearly' ? 'Yearly' : b.plan === 'monthly' ? 'Monthly' : '';
+  let text = '', banner = '', warn = false;
+  if (a.state === 'subscribed') {
+    const end = tsMillis(b.currentPeriodEnd), trialEnd = tsMillis(b.trialEnd);
+    if (b.status === 'past_due') {
+      text = 'The last payment didn\u2019t go through. ' + (admin ? 'Update the card in Manage billing so the team keeps access.' : 'Ask ' + adminNames() + ' to update the card.');
+      banner = 'Payment problem: ' + (admin ? 'update your card in Team \u2192 Subscription.' : 'ask ' + adminNames() + ' to update the card.');
+      warn = true;
+    } else if (b.cancelAtPeriodEnd) {
+      text = (planName ? planName + ' plan, ' : '') + 'canceled. Access continues until ' + fmtDay(end) + '.' + (admin ? ' You can turn it back on in Manage billing.' : '');
+    } else if (b.status === 'trialing' && trialEnd) {
+      text = 'Subscribed' + (planName ? ' (' + planName + ')' : '') + '. The first payment is on ' + fmtDay(trialEnd) + '.';
+    } else {
+      text = 'Subscribed' + (planName ? ' (' + planName + ')' : '') + '.' + (end ? ' Renews ' + fmtDay(end) + '.' : '');
+    }
+  } else if (a.state === 'trial') {
+    text = 'Free trial: ' + a.daysLeft + (a.daysLeft === 1 ? ' day' : ' days') + ' left (ends ' + fmtDay(a.trialEnd) + ').';
+    if (admin) text += a.daysLeft > 2 ? ' Subscribe any time; you won\u2019t be charged until the trial ends.' : ' Subscribe now to keep access.';
+    else text += ' ' + adminNames() + ' can subscribe for the company.';
+    if (a.daysLeft <= 7) { banner = 'Free trial: ' + a.daysLeft + (a.daysLeft === 1 ? ' day' : ' days') + ' left.'; warn = a.daysLeft <= 2; }
+  } else {
+    const ended = b.status === 'canceled' || b.status === 'unpaid' || b.status === 'incomplete_expired' || b.status === 'paused';
+    text = ended ? 'The subscription has ended.' : 'The free trial has ended.';
+    text += admin ? ' Subscribe to unlock your labels.' : ' Ask ' + adminNames() + ' to subscribe.';
+    $('paywall-title').textContent = ended ? 'Your subscription has ended' : 'Your free trial has ended';
+    $('paywall-text').textContent = admin
+      ? 'Choose a plan to keep scanning and editing labels with ' + (S.companyName || 'your company') + '. One subscription covers everyone on the team.'
+      : 'Ask ' + adminNames() + ' to subscribe. One subscription covers everyone on the team.';
+  }
+  const canSubscribe = admin && a.state !== 'subscribed';
+  const canManage = admin && !!b.customerId && (a.state === 'subscribed' || !!b.subscriptionId);
+  $('billing-text').textContent = text;
+  $('billing-plans').hidden = !canSubscribe;
+  $('paywall-plans').hidden = !canSubscribe;
+  $('btn-manage-billing').hidden = !canManage;
+  $('btn-paywall-manage').hidden = !canManage;
+  $('billing-banner-text').textContent = banner;
+  $('billing-banner').hidden = !banner;
+  $('billing-banner').classList.toggle('warn', warn);
+  $('btn-banner-subscribe').hidden = !(admin && banner);
+  $('btn-banner-subscribe').textContent = a.state === 'subscribed' ? 'Fix it' : 'Subscribe';
+  if (canSubscribe) loadPlans();
+}
+
+let plansLoaded = false;
+async function loadPlans() {
+  if (plansLoaded) return;
+  plansLoaded = true;
+  try {
+    const res = await httpsCallable(functions, 'getPlans')();
+    const plans = res.data || {};
+    document.querySelectorAll('[data-plan-price]').forEach((el) => {
+      const p = plans[el.dataset.planPrice];
+      if (!p) return;
+      const money = new Intl.NumberFormat(undefined, { style: 'currency', currency: p.currency.toUpperCase() }).format(p.amount / 100);
+      el.textContent = money + ' / ' + (p.interval === 'year' ? 'year' : 'month');
+    });
+  } catch (e) {
+    plansLoaded = false; // try again next time
+  }
+}
+
+function fnError(e) {
+  const code = e && e.code ? String(e.code).replace('functions/', '') : '';
+  if (code === 'already-exists' || code === 'permission-denied' || code === 'failed-precondition' || code === 'invalid-argument') return e.message;
+  if (code === 'unavailable' || code === 'deadline-exceeded') return 'Can\u2019t reach the server. Check your connection and try again.';
+  return 'Billing isn\u2019t available right now (' + (code || 'unknown') + '). Try again in a minute.';
+}
+const backUrl = () => location.origin + location.pathname;
+async function goToCheckout(plan, btn, msgId) {
+  const done = busyButton(btn, 'Opening checkout\u2026');
+  setMsg(msgId, '');
+  try {
+    const res = await httpsCallable(functions, 'createCheckout')({ plan, returnUrl: backUrl() });
+    location.assign(res.data.url);
+  } catch (e) {
+    setMsg(msgId, fnError(e), 'error');
+    done();
+  }
+}
+async function goToPortal(btn, msgId) {
+  const done = busyButton(btn, 'Opening\u2026');
+  setMsg(msgId, '');
+  try {
+    const res = await httpsCallable(functions, 'createPortal')({ returnUrl: backUrl() });
+    location.assign(res.data.url);
+  } catch (e) {
+    setMsg(msgId, fnError(e), 'error');
+    done();
+  }
+}
+document.querySelectorAll('#billing-plans [data-plan]').forEach((b) => b.addEventListener('click', () => goToCheckout(b.dataset.plan, b, 'billing-msg')));
+document.querySelectorAll('#paywall-plans [data-plan]').forEach((b) => b.addEventListener('click', () => goToCheckout(b.dataset.plan, b, 'paywall-msg')));
+$('btn-manage-billing').addEventListener('click', () => goToPortal($('btn-manage-billing'), 'billing-msg'));
+$('btn-paywall-manage').addEventListener('click', () => goToPortal($('btn-paywall-manage'), 'paywall-msg'));
+$('btn-banner-subscribe').addEventListener('click', () => showView('team'));
 
 async function removedFromCompany() {
   if (S.leaving) return;
@@ -577,17 +752,21 @@ async function saveLabel(content, data, existing) {
 // ---------- Views inside the app ----------
 let currentView = 'scan';
 function showView(name) {
+  const asked = name;
+  if (isLocked() && ['scan', 'list', 'detail'].includes(name)) name = 'paywall';
   currentView = name;
+  $('view-paywall').hidden = name !== 'paywall';
   $('view-scan').hidden = name !== 'scan';
   $('view-detail').hidden = name !== 'detail';
   $('view-list').hidden = name !== 'list';
   $('view-team').hidden = name !== 'team';
-  $('tab-scan').setAttribute('aria-selected', String(name === 'scan' || name === 'detail'));
-  $('tab-list').setAttribute('aria-selected', String(name === 'list'));
+  $('tab-scan').setAttribute('aria-selected', String(asked === 'scan' || asked === 'detail'));
+  $('tab-list').setAttribute('aria-selected', String(asked === 'list'));
   $('tab-team').setAttribute('aria-selected', String(name === 'team'));
   if (name !== 'scan') stopCamera();
   if (name === 'list') { renderList(); checkLocalImport(); }
-  if (name === 'team') { $('confirm-new-code').hidden = true; setMsg('invite-msg', ''); renderMembers(); loadInviteCode(); }
+  if (name === 'team') { $('confirm-new-code').hidden = true; setMsg('invite-msg', ''); setMsg('billing-msg', ''); renderMembers(); renderBilling(); loadInviteCode(); }
+  if (name === 'paywall') { setMsg('paywall-msg', ''); renderBilling(); }
   window.scrollTo(0, 0);
 }
 $('tab-scan').addEventListener('click', () => showView('scan'));
@@ -1072,6 +1251,15 @@ $('import-input').addEventListener('change', (ev) => {
 });
 
 // ---------- Start (last, so everything above is defined) ----------
+{
+  const billingReturn = params.get('billing');
+  if (billingReturn) {
+    const rest = new URLSearchParams(location.search); rest.delete('billing');
+    history.replaceState(null, '', location.pathname + (rest.toString() ? '?' + rest : ''));
+    if (billingReturn === 'success') toast('Thanks! Your subscription is starting. It can take a few seconds to show up.');
+    else if (billingReturn === 'cancel') toast('Checkout canceled. You weren\u2019t charged.');
+  }
+}
 if (!configured) {
   showScreen('screen-setup');
 } else {

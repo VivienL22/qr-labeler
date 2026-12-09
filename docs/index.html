@@ -106,6 +106,11 @@
   .form-msg { font-size: .92rem; margin-top: 10px; min-height: 1.3em; }
   .form-msg.error { color: var(--danger); }
   .form-msg.ok { color: var(--ok); }
+  .billing-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .billing-banner.warn { background: var(--danger-bg); }
+  .plans { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-top: 12px; }
+  .plans .btn { flex-direction: column; align-items: flex-start; padding: 12px 14px; height: auto; text-align: left; }
+  .plans .btn small { font-weight: 400; opacity: .85; }
   .list-item { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 8px; cursor: pointer; }
   .list-item strong { display: block; overflow-wrap: anywhere; }
   .list-item span { display: block; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
@@ -226,6 +231,25 @@
       <button role="tab" id="tab-team" aria-selected="false">Team</button>
     </nav>
     <div class="sync" id="sync" role="status" aria-live="polite"></div>
+    <div class="notice billing-banner" id="billing-banner" hidden>
+      <span id="billing-banner-text"></span>
+      <button class="btn small" id="btn-banner-subscribe" hidden>Subscribe</button>
+    </div>
+
+    <!-- SUBSCRIPTION NEEDED (trial over and no active subscription) -->
+    <section id="view-paywall" hidden>
+      <div class="card">
+        <h2 id="paywall-title">Your free trial has ended</h2>
+        <p id="paywall-text"></p>
+        <div class="plans" id="paywall-plans" hidden>
+          <button class="btn primary" data-plan="monthly"><span>Monthly</span><small class="plan-price" data-plan-price="monthly"></small></button>
+          <button class="btn" data-plan="yearly"><span>Yearly</span><small class="plan-price" data-plan-price="yearly"></small></button>
+        </div>
+        <button class="btn" id="btn-paywall-manage" hidden>Manage billing</button>
+        <div class="form-msg" id="paywall-msg" role="status"></div>
+        <p class="muted" style="font-size:.88rem">Your labels are kept safe and come back as soon as the subscription is active.</p>
+      </div>
+    </section>
 
     <!-- SCAN VIEW -->
     <section id="view-scan">
@@ -327,6 +351,16 @@
 
     <!-- TEAM VIEW -->
     <section id="view-team" hidden>
+      <div class="card" id="billing-card">
+        <h2>Subscription</h2>
+        <p id="billing-text">…</p>
+        <div class="plans" id="billing-plans" hidden>
+          <button class="btn primary" data-plan="monthly"><span>Monthly</span><small class="plan-price" data-plan-price="monthly"></small></button>
+          <button class="btn" data-plan="yearly"><span>Yearly</span><small class="plan-price" data-plan-price="yearly"></small></button>
+        </div>
+        <button class="btn" id="btn-manage-billing" hidden>Manage billing</button>
+        <div class="form-msg" id="billing-msg" role="status"></div>
+      </div>
       <div class="card" id="invite-card" hidden>
         <h2>Invite people</h2>
         <p class="muted">Share this code with coworkers. They create an account, enter the code, and join as members.</p>

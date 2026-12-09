@@ -1,0 +1,12 @@
+{
+  "name": "barcode-labeler-functions",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "engines": { "node": "22" },
+  "dependencies": {
+    "firebase-admin": "14.6.0",
+    "firebase-functions": "7.4.0",
+    "stripe": "23.3.0"
+  }
+}

@@ -8,6 +8,12 @@ rules_version = '2';
 //   companies/{cid}/members/{uid}       { email, name, role, joinedAt, inviteCode? }
 //   companies/{cid}/labels/{labelId}    one label per barcode
 //   invites/{code}                      { companyId, createdAt }          knowing the code lets you join
+//   billing/{cid}                       { status, plan, currentPeriodEnd, cancelAtPeriodEnd, customerId, ... }
+//                                       written only by the server (Stripe webhook)
+//
+// Billing: a company can use its labels for 14 days after it is created (free trial),
+// and after that only while its Stripe subscription is active. Nothing is ever deleted
+// when a trial or subscription ends; labels come back as soon as the company subscribes.
 //
 // Members: read everything in their company, add and edit labels, leave.
 // Admins: also delete labels, change roles, remove people, replace invite codes.
@@ -29,6 +35,14 @@ service cloud.firestore {
       return signedIn() && existsAfter(memberPath(cid, me()))
         && getAfter(memberPath(cid, me())).data.role == 'admin';
     }
+
+    function billingPath(cid) { return /databases/$(database)/documents/billing/$(cid); }
+    function inTrial(cid) { return request.time < get(companyPath(cid)).data.createdAt + duration.value(14, 'd'); }
+    function subscribed(cid) {
+      return exists(billingPath(cid))
+        && get(billingPath(cid)).data.status in ['active', 'trialing', 'past_due'];
+    }
+    function hasAccess(cid) { return inTrial(cid) || subscribed(cid); }
 
     function text(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
     function exactKeys(required, optional) {
@@ -106,16 +120,21 @@ service cloud.firestore {
       }
 
       match /labels/{labelId} {
-        allow read: if isMember(cid);
-        allow create: if isMember(cid) && validLabel()
+        allow read: if isMember(cid) && hasAccess(cid);
+        allow create: if isMember(cid) && hasAccess(cid) && validLabel()
           && request.resource.data.createdBy == me()
           && request.resource.data.created == request.time;
-        allow update: if isMember(cid) && validLabel()
+        allow update: if isMember(cid) && hasAccess(cid) && validLabel()
           && request.resource.data.content == resource.data.content
           && request.resource.data.createdBy == resource.data.createdBy
           && request.resource.data.created == resource.data.created;
         allow delete: if isAdmin(cid);
       }
+    }
+
+    match /billing/{cid} {
+      allow read: if isMember(cid);
+      allow write: if false; // only the server writes billing
     }
 
     match /invites/{code} {
