@@ -9,7 +9,7 @@ const out = new URL('docs/', here);
 mkdirSync(out, { recursive: true });
 
 // ---- Page: index.html, app.js and firebase-config.js are served as-is ----
-for (const f of ['index.html', 'app.js', 'firebase-config.js']) {
+for (const f of ['index.html', 'app.js', 'firebase-config.js', 'billing-config.js']) {
   writeFileSync(new URL(f, out), readFileSync(new URL(f, here)));
 }
 

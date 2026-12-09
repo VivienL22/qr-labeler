@@ -9,8 +9,8 @@ import {
   getFirestore, connectFirestoreEmulator, doc, collection, getDoc, getDocs, setDoc, updateDoc,
   deleteDoc, writeBatch, onSnapshot, query, where, serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-import { getFunctions, connectFunctionsEmulator, httpsCallable } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
 import { firebaseConfig } from './firebase-config.js';
+import { billingConfig } from './billing-config.js';
 
 window.__appStarted = true;
 
@@ -95,16 +95,14 @@ const params = new URLSearchParams(location.search);
 const useEmulator = ['localhost', '127.0.0.1'].includes(location.hostname) && params.has('emulator');
 const configured = useEmulator || (firebaseConfig && typeof firebaseConfig.apiKey === 'string' && !/^PASTE/.test(firebaseConfig.apiKey));
 
-let auth = null, db = null, functions = null;
+let auth = null, db = null;
 if (configured) {
   const app = initializeApp(useEmulator
     ? { apiKey: 'demo-key', authDomain: 'demo-barcode-labeler.firebaseapp.com', projectId: 'demo-barcode-labeler', appId: 'demo-app' }
     : firebaseConfig);
   auth = getAuth(app);
   db = getFirestore(app);
-  functions = getFunctions(app, 'us-central1');
   if (useEmulator) {
-    connectFunctionsEmulator(functions, '127.0.0.1', 5001);
     connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
     connectFirestoreEmulator(db, '127.0.0.1', 8080);
   }
@@ -481,7 +479,7 @@ function renderBilling() {
     }
   } else if (a.state === 'trial') {
     text = 'Free trial: ' + a.daysLeft + (a.daysLeft === 1 ? ' day' : ' days') + ' left (ends ' + fmtDay(a.trialEnd) + ').';
-    if (admin) text += a.daysLeft > 2 ? ' Subscribe any time; you won\u2019t be charged until the trial ends.' : ' Subscribe now to keep access.';
+    if (admin) text += ' Subscribe any time to keep access after the trial.';
     else text += ' ' + adminNames() + ' can subscribe for the company.';
     if (a.daysLeft <= 7) { banner = 'Free trial: ' + a.daysLeft + (a.daysLeft === 1 ? ' day' : ' days') + ' left.'; warn = a.daysLeft <= 2; }
   } else {
@@ -494,7 +492,7 @@ function renderBilling() {
       : 'Ask ' + adminNames() + ' to subscribe. One subscription covers everyone on the team.';
   }
   const canSubscribe = admin && a.state !== 'subscribed';
-  const canManage = admin && !!b.customerId && (a.state === 'subscribed' || !!b.subscriptionId);
+  const canManage = admin && !!b.customerId && !!billingConfig.portalLink;
   $('billing-text').textContent = text;
   $('billing-plans').hidden = !canSubscribe;
   $('paywall-plans').hidden = !canSubscribe;
@@ -505,55 +503,22 @@ function renderBilling() {
   $('billing-banner').classList.toggle('warn', warn);
   $('btn-banner-subscribe').hidden = !(admin && banner);
   $('btn-banner-subscribe').textContent = a.state === 'subscribed' ? 'Fix it' : 'Subscribe';
-  if (canSubscribe) loadPlans();
 }
 
-let plansLoaded = false;
-async function loadPlans() {
-  if (plansLoaded) return;
-  plansLoaded = true;
-  try {
-    const res = await httpsCallable(functions, 'getPlans')();
-    const plans = res.data || {};
-    document.querySelectorAll('[data-plan-price]').forEach((el) => {
-      const p = plans[el.dataset.planPrice];
-      if (!p) return;
-      const money = new Intl.NumberFormat(undefined, { style: 'currency', currency: p.currency.toUpperCase() }).format(p.amount / 100);
-      el.textContent = money + ' / ' + (p.interval === 'year' ? 'year' : 'month');
-    });
-  } catch (e) {
-    plansLoaded = false; // try again next time
-  }
+document.querySelectorAll('[data-plan-price]').forEach((el) => {
+  el.textContent = el.dataset.planPrice === 'yearly' ? billingConfig.yearlyPrice : billingConfig.monthlyPrice;
+});
+function goToCheckout(plan, btn, msgId) {
+  const link = plan === 'yearly' ? billingConfig.yearlyLink : billingConfig.monthlyLink;
+  if (!link || !S.companyId) { setMsg(msgId, 'Subscriptions aren\u2019t set up yet. Try again later.', 'error'); return; }
+  busyButton(btn, 'Opening checkout\u2026');
+  // Stripe hands the company id back to our billing worker when the payment completes.
+  location.assign(link + (link.includes('?') ? '&' : '?') + 'client_reference_id=' + encodeURIComponent(S.companyId));
 }
-
-function fnError(e) {
-  const code = e && e.code ? String(e.code).replace('functions/', '') : '';
-  if (code === 'already-exists' || code === 'permission-denied' || code === 'failed-precondition' || code === 'invalid-argument') return e.message;
-  if (code === 'unavailable' || code === 'deadline-exceeded') return 'Can\u2019t reach the server. Check your connection and try again.';
-  return 'Billing isn\u2019t available right now (' + (code || 'unknown') + '). Try again in a minute.';
-}
-const backUrl = () => location.origin + location.pathname;
-async function goToCheckout(plan, btn, msgId) {
-  const done = busyButton(btn, 'Opening checkout\u2026');
-  setMsg(msgId, '');
-  try {
-    const res = await httpsCallable(functions, 'createCheckout')({ plan, returnUrl: backUrl() });
-    location.assign(res.data.url);
-  } catch (e) {
-    setMsg(msgId, fnError(e), 'error');
-    done();
-  }
-}
-async function goToPortal(btn, msgId) {
-  const done = busyButton(btn, 'Opening\u2026');
-  setMsg(msgId, '');
-  try {
-    const res = await httpsCallable(functions, 'createPortal')({ returnUrl: backUrl() });
-    location.assign(res.data.url);
-  } catch (e) {
-    setMsg(msgId, fnError(e), 'error');
-    done();
-  }
+function goToPortal(btn, msgId) {
+  if (!billingConfig.portalLink) { setMsg(msgId, 'Billing management isn\u2019t set up yet.', 'error'); return; }
+  window.open(billingConfig.portalLink, '_blank', 'noopener');
+  setMsg(msgId, 'Stripe\u2019s billing page opened in a new tab. Sign in there with the email you paid with.', 'ok');
 }
 document.querySelectorAll('#billing-plans [data-plan]').forEach((b) => b.addEventListener('click', () => goToCheckout(b.dataset.plan, b, 'billing-msg')));
 document.querySelectorAll('#paywall-plans [data-plan]').forEach((b) => b.addEventListener('click', () => goToCheckout(b.dataset.plan, b, 'paywall-msg')));
