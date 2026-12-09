@@ -23,8 +23,8 @@ const STRIPE_WEBHOOK_SECRET = defineSecret('STRIPE_WEBHOOK_SECRET');
 // Starting prices, created in Stripe the first time they're needed. To change a price later,
 // add a new price to the "Barcode Labeler" product in Stripe and move the lookup key to it.
 const PLANS = {
-  monthly: { lookupKey: 'barcode_labeler_monthly', amount: 1000, interval: 'month' },
-  yearly: { lookupKey: 'barcode_labeler_yearly', amount: 10000, interval: 'year' }
+  monthly: { lookupKey: 'barcode_labeler_monthly', amount: 1200, interval: 'month' },
+  yearly: { lookupKey: 'barcode_labeler_yearly', amount: 12000, interval: 'year' }
 };
 const CURRENCY = 'usd';
 const TRIAL_DAYS = 14;
