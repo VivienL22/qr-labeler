@@ -1,0 +1,136 @@
+rules_version = '2';
+
+// Barcode Labeler security rules.
+//
+// Data layout:
+//   users/{uid}                         { email, name, companyId|null }   private to that user
+//   companies/{cid}                     { name, createdBy, createdAt }
+//   companies/{cid}/members/{uid}       { email, name, role, joinedAt, inviteCode? }
+//   companies/{cid}/labels/{labelId}    one label per barcode
+//   invites/{code}                      { companyId, createdAt }          knowing the code lets you join
+//
+// Members: read everything in their company, add and edit labels, leave.
+// Admins: also delete labels, change roles, remove people, replace invite codes.
+// Nobody outside a company can read or write anything in it.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function companyPath(cid) { return /databases/$(database)/documents/companies/$(cid); }
+    function memberPath(cid, uid) { return /databases/$(database)/documents/companies/$(cid)/members/$(uid); }
+    function invitePath(code) { return /databases/$(database)/documents/invites/$(code); }
+
+    function isMember(cid) { return signedIn() && exists(memberPath(cid, me())); }
+    function isAdmin(cid) { return isMember(cid) && get(memberPath(cid, me())).data.role == 'admin'; }
+    // Same check against the state after this write (or batch) is applied.
+    function isAdminAfter(cid) {
+      return signedIn() && existsAfter(memberPath(cid, me()))
+        && getAfter(memberPath(cid, me())).data.role == 'admin';
+    }
+
+    function text(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
+    function exactKeys(required, optional) {
+      return request.resource.data.keys().hasAll(required)
+        && request.resource.data.keys().hasOnly(required.concat(optional));
+    }
+
+    function validLabel() {
+      let d = request.resource.data;
+      return exactKeys(['content', 'format', 'name', 'location', 'fields', 'created', 'updated',
+                        'createdBy', 'updatedBy', 'updatedByName'], [])
+        && text(d.content, 1, 4000)
+        && text(d.format, 0, 40)
+        && text(d.name, 1, 120)
+        && text(d.location, 0, 160)
+        && d.fields is list && d.fields.size() <= 50
+        && d.updated == request.time
+        && d.updatedBy == me()
+        && text(d.updatedByName, 0, 80);
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn() && me() == userId;
+      allow create, update: if signedIn() && me() == userId
+        && exactKeys(['email', 'name', 'companyId'], [])
+        && request.resource.data.email == request.auth.token.email
+        && text(request.resource.data.name, 1, 80)
+        && (request.resource.data.companyId == null
+            || (request.resource.data.companyId is string
+                && existsAfter(memberPath(request.resource.data.companyId, userId))));
+      allow delete: if false;
+    }
+
+    match /companies/{cid} {
+      allow read: if isMember(cid);
+      // Only as part of the founding batch that also makes the creator its admin.
+      allow create: if signedIn()
+        && exactKeys(['name', 'createdBy', 'createdAt'], [])
+        && text(request.resource.data.name, 1, 80)
+        && request.resource.data.createdBy == me()
+        && request.resource.data.createdAt == request.time
+        && isAdminAfter(cid);
+      allow update: if isAdmin(cid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+        && text(request.resource.data.name, 1, 80);
+      allow delete: if false;
+
+      match /members/{memberId} {
+        allow read: if isMember(cid);
+        allow create: if signedIn() && memberId == me()
+          && exactKeys(['email', 'name', 'role', 'joinedAt'], ['inviteCode'])
+          && request.resource.data.email == request.auth.token.email
+          && text(request.resource.data.name, 1, 80)
+          && request.resource.data.joinedAt == request.time
+          && (
+            // Founder: the company is being created in this same batch, by this user.
+            (request.resource.data.role == 'admin'
+              && !exists(companyPath(cid))
+              && getAfter(companyPath(cid)).data.createdBy == me())
+            ||
+            // Everyone else joins as a member with a valid invite code for this company.
+            (request.resource.data.role == 'member'
+              && text(request.resource.data.get('inviteCode', ''), 8, 8)
+              && exists(invitePath(request.resource.data.inviteCode))
+              && get(invitePath(request.resource.data.inviteCode)).data.companyId == cid)
+          );
+        // Admins change other people's roles, never their own.
+        allow update: if isAdmin(cid) && memberId != me()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+          && request.resource.data.role in ['admin', 'member'];
+        // Admins remove other people; members may leave. Admins can't remove themselves,
+        // so a company always keeps at least one admin.
+        allow delete: if (isAdmin(cid) && memberId != me())
+          || (signedIn() && memberId == me() && resource.data.role == 'member');
+      }
+
+      match /labels/{labelId} {
+        allow read: if isMember(cid);
+        allow create: if isMember(cid) && validLabel()
+          && request.resource.data.createdBy == me()
+          && request.resource.data.created == request.time;
+        allow update: if isMember(cid) && validLabel()
+          && request.resource.data.content == resource.data.content
+          && request.resource.data.createdBy == resource.data.createdBy
+          && request.resource.data.created == resource.data.created;
+        allow delete: if isAdmin(cid);
+      }
+    }
+
+    match /invites/{code} {
+      // Anyone signed in can look up one code they were given; nobody can list codes
+      // except an admin listing their own company's.
+      allow get: if signedIn();
+      allow list: if signedIn() && isAdmin(resource.data.companyId);
+      allow create: if signedIn()
+        && code.matches('^[A-HJ-NP-Z2-9]{8}$')
+        && exactKeys(['companyId', 'createdAt'], [])
+        && request.resource.data.companyId is string
+        && request.resource.data.createdAt == request.time
+        && isAdminAfter(request.resource.data.companyId);
+      allow update: if false;
+      allow delete: if signedIn() && isAdmin(resource.data.companyId);
+    }
+  }
+}

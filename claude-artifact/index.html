@@ -1,0 +1,915 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Barcode Labeler</title>
+<meta name="claude:search" content="A barcode scanner that reads UPC, EAN, Code 128, Code 39 and QR codes from a photo. Labeled barcodes show their name, location and a details table; new ones open a form to name them. Saved labels can be searched, edited, exported and imported. Works like an inventory or storage label lookup tool.">
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+<style>
+  /* Layout: one narrow column, a scan card on top, the label card as the result. */
+  :root {
+    --bg: #f5f6f8; --surface: #ffffff; --text: #16181d; --muted: #5b6372;
+    --border: #d8dce3; --accent: #2457d6; --accent-text: #ffffff;
+    --ok: #1d7a46; --ok-bg: #e4f3e9; --warn: #8a5a00; --warn-bg: #fcf0d6;
+    --danger: #b3261e; --danger-bg: #fbe9e7; --drop: #eef2fb;
+    --shadow: 0 1px 2px rgba(20,30,60,.06), 0 2px 8px rgba(20,30,60,.05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #111318; --surface: #1b1e25; --text: #e8eaef; --muted: #9aa3b2;
+      --border: #2f343e; --accent: #6b93ff; --accent-text: #0b0d12;
+      --ok: #6fd39a; --ok-bg: #16301f; --warn: #f2c063; --warn-bg: #33280f;
+      --danger: #ff8a80; --danger-bg: #3a1714; --drop: #1a2134;
+      --shadow: none; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #111318; --surface: #1b1e25; --text: #e8eaef; --muted: #9aa3b2;
+    --border: #2f343e; --accent: #6b93ff; --accent-text: #0b0d12;
+    --ok: #6fd39a; --ok-bg: #16301f; --warn: #f2c063; --warn-bg: #33280f;
+    --danger: #ff8a80; --danger-bg: #3a1714; --drop: #1a2134;
+    --shadow: none; color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 640px; margin: 0 auto; padding-inline: 16px; padding-block: 16px 48px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 1.3rem; margin: 0; }
+  h2 { font-size: 1.1rem; margin: 0 0 12px; text-wrap: balance; }
+  .sync { color: var(--muted); font-size: .85rem; margin: 6px 0 12px; min-height: 1.2em; }
+  nav { display: flex; gap: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 4px; }
+  nav button { border: 0; background: transparent; color: var(--muted); padding: 6px 12px; border-radius: 7px; font: inherit; cursor: pointer; }
+  nav button[aria-selected="true"] { background: var(--accent); color: var(--accent-text); }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; box-shadow: var(--shadow); margin-bottom: 12px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); padding: 10px 14px; border-radius: 9px; font: inherit; cursor: pointer; min-height: 44px; text-decoration: none; }
+  .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  .btn.danger { color: var(--danger); }
+  .btn.danger-solid { background: var(--danger); color: var(--surface); border-color: var(--danger); }
+  .btn.small { padding: 4px 10px; min-height: 32px; font-size: .9rem; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .drop { border: 2px dashed var(--border); background: var(--drop); border-radius: 10px; padding: 28px 16px; text-align: center; margin-bottom: 12px; color: var(--muted); }
+  .drop.over { border-color: var(--accent); color: var(--text); }
+  .video-box { position: relative; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 4 / 3; max-width: 100%; margin-bottom: 12px; }
+  .video-box video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .video-box .frame { position: absolute; inset: 15%; border: 3px solid rgba(255,255,255,.85); border-radius: 12px; pointer-events: none; }
+  .drop svg { display: block; margin: 0 auto 10px; color: var(--accent); }
+  .status { color: var(--muted); font-size: .95rem; margin-top: 10px; min-height: 1.4em; }
+  .status.error { color: var(--danger); }
+  .badge { display: inline-block; font-size: .8rem; font-weight: 600; padding: 3px 9px; border-radius: 999px; margin-bottom: 10px; }
+  .badge.known { background: var(--ok-bg); color: var(--ok); }
+  .badge.new { background: var(--warn-bg); color: var(--warn); }
+  .label-name { font-size: 1.5rem; font-weight: 700; margin: 0 0 4px; overflow-wrap: anywhere; }
+  .label-loc { color: var(--muted); margin: 0 0 12px; overflow-wrap: anywhere; }
+  .label-loc:empty { display: none; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+  th { width: 38%; color: var(--muted); font-weight: 600; }
+  .content-box { font-family: ui-monospace, Consolas, monospace; font-size: .85rem; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; white-space: pre-wrap; max-height: 9em; overflow: auto; margin: 4px 0 12px; }
+  .meta { color: var(--muted); font-size: .85rem; margin-bottom: 12px; }
+  label.field { display: block; margin-bottom: 12px; font-weight: 600; font-size: .95rem; }
+  input[type="text"], input[type="search"] { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); margin-top: 4px; }
+  input:focus-visible, button:focus-visible, .btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .detail-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 6px; margin-bottom: 6px; align-items: center; }
+  .detail-row input { margin-top: 0; }
+  .muted { color: var(--muted); }
+  .confirm { background: var(--danger-bg); border-radius: 10px; padding: 12px; margin-top: 12px; }
+  .confirm p { margin: 0 0 10px; }
+  .list-item { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 8px; cursor: pointer; }
+  .list-item strong { display: block; overflow-wrap: anywhere; }
+  .list-item span { display: block; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+  .file-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .err { color: var(--danger); font-size: .9rem; margin: -6px 0 10px; }
+  .toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 999px; font-size: .95rem; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: calc(100% - 32px); }
+  .toast.show { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Barcode Labeler</h1>
+    <nav role="tablist">
+      <button role="tab" id="tab-scan" aria-selected="true">Scan</button>
+      <button role="tab" id="tab-list" aria-selected="false">Saved (<span id="count">0</span>)</button>
+    </nav>
+  </header>
+  <div class="sync" id="sync" role="status" aria-live="polite">Loading your labels…</div>
+
+  <!-- SCAN VIEW -->
+  <section id="view-scan">
+    <div class="card">
+      <div class="video-box" id="video-box" hidden>
+        <video id="video" playsinline muted></video>
+        <div class="frame"></div>
+      </div>
+      <div class="drop" id="drop">
+        <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3"/><rect x="7" y="7" width="4" height="4" fill="none"/><rect x="13" y="13" width="4" height="4" fill="none"/><path d="M13 7h4v3M7 13h3v4"/>
+        </svg>
+        <div id="drop-text">Take a photo of a barcode, or choose one from your photos.</div>
+      </div>
+      <div class="row">
+        <button class="btn primary" id="btn-camera" hidden>Start camera</button>
+        <label class="btn primary" id="btn-take" hidden>Take photo
+          <input type="file" id="camera-input" accept="image/*" capture="environment" class="file-hidden">
+        </label>
+        <label class="btn" id="btn-choose">Choose photo
+          <input type="file" id="file-input" accept="image/*" class="file-hidden">
+        </label>
+      </div>
+      <div class="status" id="scan-status" role="status" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <!-- DETAIL VIEW (result of a scan, or opened from the saved list) -->
+  <section id="view-detail" hidden>
+    <!-- Show mode: the code already has a label -->
+    <div class="card" id="detail-show">
+      <span class="badge known">Labeled barcode</span>
+      <p class="label-name" id="show-name"></p>
+      <p class="label-loc" id="show-loc"></p>
+      <table id="show-table"><tbody></tbody></table>
+      <div class="muted" style="font-size:.85rem" id="show-kind">Barcode</div>
+      <div class="content-box" id="show-content"></div>
+      <div class="meta" id="show-meta"></div>
+      <div class="row">
+        <button class="btn primary" id="btn-scan-again">Scan another</button>
+        <button class="btn" id="btn-edit">Edit label</button>
+        <a class="btn" id="btn-open-link" target="_blank" rel="noopener noreferrer" hidden>Open link</a>
+        <button class="btn danger" id="btn-delete">Delete</button>
+      </div>
+      <div class="confirm" id="confirm-delete" hidden>
+        <p>Delete the label <strong id="confirm-name"></strong>? This can't be undone.</p>
+        <div class="row">
+          <button class="btn danger-solid" id="btn-delete-yes">Delete label</button>
+          <button class="btn" id="btn-delete-no">Keep it</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Edit mode: new code, or editing an existing label -->
+    <form class="card" id="detail-edit" novalidate>
+      <span class="badge new" id="edit-badge">New barcode</span>
+      <h2 id="edit-title">Name this barcode</h2>
+      <div class="muted" style="font-size:.85rem" id="edit-kind">Barcode</div>
+      <div class="content-box" id="edit-content"></div>
+      <label class="field">Name (what it is) *
+        <input type="text" id="in-name" maxlength="120" autocomplete="off" placeholder="e.g. Box 12 – Holiday lights">
+      </label>
+      <div class="err" id="err-name" hidden>Give the barcode a name.</div>
+      <label class="field">Location (where it is)
+        <input type="text" id="in-loc" maxlength="160" autocomplete="off" placeholder="e.g. Garage, top shelf, left">
+      </label>
+      <div class="field" style="margin-bottom:6px">Details table <span class="muted" style="font-weight:400">(optional rows you choose)</span></div>
+      <div id="rows"></div>
+      <button type="button" class="btn small" id="btn-add-row" style="margin-bottom:16px">+ Add row</button>
+      <div class="row">
+        <button type="submit" class="btn primary" id="btn-save">Save label</button>
+        <button type="button" class="btn" id="btn-cancel">Cancel</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- SAVED LIST VIEW -->
+  <section id="view-list" hidden>
+    <input type="search" id="search" placeholder="Search name, location, details or content" aria-label="Search saved codes" style="margin:0 0 12px">
+    <div id="list"></div>
+    <p class="muted" id="list-empty" hidden>No labeled barcodes yet. Scan one to get started.</p>
+    <div class="card" style="margin-top:16px">
+      <h2>Backup</h2>
+      <p class="muted" style="margin-top:0">Export your labels to a file, or import a file you exported before. Importing keeps the newer version of any label you already have.</p>
+      <div class="row">
+        <button class="btn" id="btn-export">Export</button>
+        <label class="btn">Import
+          <input type="file" id="import-input" accept="application/json,.json" class="file-hidden">
+        </label>
+      </div>
+    </div>
+  </section>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  function $(id) { return document.getElementById(id); }
+  function has(obj, k) { return Object.prototype.hasOwnProperty.call(obj, k); }
+  function str(v, max) { return typeof v === 'string' ? v.slice(0, max) : ''; }
+  function sleepResolve(ms, value) { return new Promise(function (r) { setTimeout(function () { r(value); }, ms); }); }
+  function withTimeout(p, ms, fallback) { return Promise.race([p, sleepResolve(ms, fallback)]); }
+
+  // Accept only a well-formed label; returns a clean copy or null.
+  function cleanRecord(r) {
+    if (!r || typeof r !== 'object' || typeof r.name !== 'string' || !r.name.trim()) return null;
+    var fields = Array.isArray(r.fields) ? r.fields.filter(function (f) {
+      return f && typeof f.key === 'string' && typeof f.value === 'string' && (f.key.trim() || f.value.trim());
+    }).map(function (f) { return { key: f.key.slice(0, 80), value: f.value.slice(0, 500) }; }) : [];
+    var now = Date.now();
+    return {
+      name: str(r.name, 120).trim(),
+      location: str(r.location, 160).trim(),
+      format: str(r.format, 40),
+      fields: fields,
+      created: typeof r.created === 'number' ? r.created : now,
+      updated: typeof r.updated === 'number' ? r.updated : now
+    };
+  }
+
+  // ---------- Store: the viewer's private Claude storage, or this browser ----------
+  // Labels are keyed by the exact barcode text. (Storage key kept from the QR version so old labels still load.)
+  var Store = (function () {
+    var LOCAL_KEY = 'qrlabeler.v1';
+    var codes = {};
+    var mode = 'pending';      // 'cloud' | 'local' | 'memory'
+    var cdb = null, coll = null;
+    var onChange = function () {};
+
+    async function docId(content) {
+      var buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(content));
+      return 'q' + Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+    }
+    function fromCloud(data) {
+      if (!data || typeof data.content !== 'string') return null;
+      var rec = cleanRecord(data);
+      return rec ? { content: data.content, rec: rec } : null;
+    }
+
+    async function connectCloud() {
+      if (!(window.claude && typeof window.claude.use === 'function')) return false;
+      try {
+        var both = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
+        if (!both[0] || !both[1]) return false;
+        var uid = await both[1].id();
+        if (!uid) return false;
+        cdb = both[0];
+        coll = cdb.collection('data/users/' + uid);
+        return true;
+      } catch (e) { return false; }
+    }
+
+    function subscribe() {
+      var confirmed = false;
+      var timer = setTimeout(function () {
+        if (!confirmed) setSync('Your saved labels can’t be reached right now. What’s shown may be out of date.');
+      }, 10000);
+      coll.onSnapshot(function (snap) {
+        var next = {};
+        snap.docs.forEach(function (d) {
+          var item = fromCloud(d.data());
+          if (item) next[item.content] = item.rec;
+        });
+        codes = next;
+        if (!snap.metadata.fromCache && !confirmed) {
+          confirmed = true; clearTimeout(timer);
+          setSync('Labels are saved to your Claude account and sync across your devices. Only you can see them.');
+        }
+        onChange();
+      }, function () {
+        clearTimeout(timer);
+        setSync('Saved labels stopped updating. Reload the page to reconnect.');
+      });
+    }
+
+    function loadLocal() {
+      try {
+        var raw = localStorage.getItem(LOCAL_KEY);
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          var src = parsed && parsed.codes && typeof parsed.codes === 'object' ? parsed.codes : {};
+          Object.keys(src).forEach(function (k) { var r = cleanRecord(src[k]); if (r) codes[k] = r; });
+        }
+        localStorage.setItem(LOCAL_KEY + '.probe', '1');
+        localStorage.removeItem(LOCAL_KEY + '.probe');
+        mode = 'local';
+        setSync('Labels are saved in this browser only.');
+      } catch (e) {
+        mode = 'memory';
+        setSync('This browser is blocking storage, so labels will be lost when you close the page. Use Export to keep a copy.', true);
+      }
+    }
+    function saveLocal() {
+      if (mode !== 'local') return;
+      try { localStorage.setItem(LOCAL_KEY, JSON.stringify({ version: 1, codes: codes })); }
+      catch (e) { throw new Error('This browser’s storage is full or blocked.'); }
+    }
+
+    var ready = withTimeout(connectCloud(), 15000, false).then(function (ok) {
+      if (ok) { mode = 'cloud'; subscribe(); } else { loadLocal(); }
+      onChange();
+    });
+
+    function writeError(e) {
+      if (e && e.code === 'invalid_argument') return new Error('You don’t have permission to save labels on this page.');
+      if (e && e.code === 'quota_exceeded') return new Error('Storage is full. Delete some labels and try again.');
+      if (e && e.code) return new Error('Couldn’t save right now. Check your connection and try again.');
+      return e instanceof Error ? e : new Error('Couldn’t save right now.');
+    }
+
+    return {
+      ready: ready,
+      all: function () { return codes; },
+      setOnChange: function (fn) { onChange = fn; },
+      // Fresh lookup for a scanned code, so a label made on another device is found.
+      get: async function (content) {
+        await ready;
+        if (mode === 'cloud') {
+          try {
+            var ref = coll.doc(await docId(content));
+            var snap = await withTimeout(ref.get(), 8000, null);
+            if (snap) {
+              var item = snap.exists ? fromCloud(snap.data()) : null;
+              return item && item.content === content ? item.rec : null;
+            }
+          } catch (e) { /* fall back to the synced copy */ }
+        }
+        return has(codes, content) ? codes[content] : null;
+      },
+      put: async function (content, rec) {
+        await ready;
+        if (mode === 'cloud') {
+          try {
+            await coll.doc(await docId(content)).set({
+              content: content, name: rec.name, location: rec.location, format: rec.format || '',
+              fields: rec.fields, created: rec.created, updated: rec.updated
+            });
+          } catch (e) { throw writeError(e); }
+          codes[content] = rec;
+        } else {
+          codes[content] = rec;
+          saveLocal();
+        }
+        onChange();
+      },
+      remove: async function (content) {
+        await ready;
+        if (mode === 'cloud') {
+          try { await coll.doc(await docId(content)).delete(); } catch (e) { throw writeError(e); }
+          delete codes[content];
+        } else {
+          delete codes[content];
+          saveLocal();
+        }
+        onChange();
+      }
+    };
+  })();
+
+  // ---------- Helpers ----------
+  var toastTimer;
+  function toast(msg) {
+    var t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove('show'); }, 2600);
+  }
+  function setSync(msg, isError) {
+    var s = $('sync');
+    s.textContent = msg;
+    s.style.color = isError ? 'var(--danger)' : '';
+  }
+  function setStatus(msg, isError) {
+    var s = $('scan-status');
+    s.textContent = msg || '';
+    s.classList.toggle('error', !!isError);
+  }
+  function codeKind(format) {
+    if (format === 'QR code') return 'QR code';
+    return format ? 'Barcode · ' + format : 'Barcode';
+  }
+  function fmtDate(ms) { try { return new Date(ms).toLocaleString(); } catch (e) { return ''; } }
+  function safeHttpsUrl(text) {
+    try {
+      var u = new URL(text.trim());
+      return u.protocol === 'https:' ? u.href : null;
+    } catch (e) { return null; }
+  }
+  function updateCount() { $('count').textContent = String(Object.keys(Store.all()).length); }
+
+  // ---------- Views ----------
+  var currentView = 'scan';
+  function showView(name) {
+    currentView = name;
+    $('view-scan').hidden = name !== 'scan';
+    $('view-detail').hidden = name !== 'detail';
+    $('view-list').hidden = name !== 'list';
+    $('tab-scan').setAttribute('aria-selected', String(name !== 'list'));
+    $('tab-list').setAttribute('aria-selected', String(name === 'list'));
+    if (name !== 'scan') stopCamera();
+    if (name === 'list') renderList();
+    window.scrollTo(0, 0);
+  }
+  $('tab-scan').addEventListener('click', function () { showView('scan'); });
+  $('tab-list').addEventListener('click', function () { showView('list'); });
+
+  Store.setOnChange(function () {
+    updateCount();
+    if (currentView === 'list') renderList();
+  });
+
+  // ---------- Decoding: ZXing reads barcodes (and 2D codes); jsQR backs up QR codes ----------
+  var canvas = document.createElement('canvas');
+  var ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+  var FORMAT_NAMES = {
+    EAN_13: 'EAN-13', EAN_8: 'EAN-8', UPC_A: 'UPC-A', UPC_E: 'UPC-E',
+    CODE_128: 'Code 128', CODE_39: 'Code 39', CODE_93: 'Code 93', ITF: 'ITF', CODABAR: 'Codabar',
+    QR_CODE: 'QR code', DATA_MATRIX: 'Data Matrix', PDF_417: 'PDF417', AZTEC: 'Aztec'
+  };
+  var zxing = null; // { reader, hintsFast, hintsHard }
+  function getZxing() {
+    if (zxing) return zxing;
+    var Z = window.ZXing;
+    if (!Z || typeof Z.MultiFormatReader !== 'function') return null;
+    var formats = Object.keys(FORMAT_NAMES).map(function (k) { return Z.BarcodeFormat[k]; })
+      .filter(function (v) { return v !== undefined; });
+    var hintsFast = new Map(), hintsHard = new Map();
+    hintsFast.set(Z.DecodeHintType.POSSIBLE_FORMATS, formats);
+    hintsHard.set(Z.DecodeHintType.POSSIBLE_FORMATS, formats);
+    hintsHard.set(Z.DecodeHintType.TRY_HARDER, true);
+    zxing = { Z: Z, reader: new Z.MultiFormatReader(), hintsFast: hintsFast, hintsHard: hintsHard };
+    return zxing;
+  }
+  function readerReady() {
+    if (getZxing()) return true;
+    setStatus('The barcode reader didn’t load. Check your internet connection and reload the page.', true);
+    return false;
+  }
+
+  // Draws src scaled to fit maxDim and rotated by deg, then returns its pixels.
+  function drawTo(src, w, h, maxDim, deg) {
+    var s = Math.min(1, maxDim / Math.max(w, h));
+    var dw = Math.max(1, Math.round(w * s)), dh = Math.max(1, Math.round(h * s));
+    var a = deg * Math.PI / 180, cos = Math.abs(Math.cos(a)), sin = Math.abs(Math.sin(a));
+    var cw = Math.max(1, Math.round(dw * cos + dh * sin)), ch = Math.max(1, Math.round(dw * sin + dh * cos));
+    canvas.width = cw; canvas.height = ch;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.translate(cw / 2, ch / 2);
+    ctx.rotate(a);
+    ctx.drawImage(src, -dw / 2, -dh / 2, dw, dh);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    return ctx.getImageData(0, 0, cw, ch);
+  }
+
+  function zxingRead(img, hard) {
+    var zx = getZxing();
+    if (!zx) return null;
+    var d = img.data, n = img.width * img.height, lum = new Uint8ClampedArray(n);
+    for (var i = 0, j = 0; j < n; i += 4, j++) lum[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+    try {
+      var source = new zx.Z.RGBLuminanceSource(lum, img.width, img.height);
+      var res = zx.reader.decode(new zx.Z.BinaryBitmap(new zx.Z.HybridBinarizer(source)), hard ? zx.hintsHard : zx.hintsFast);
+      var text = res.getText();
+      if (!text) return null;
+      return { content: text, format: FORMAT_NAMES[zx.Z.BarcodeFormat[res.getBarcodeFormat()]] || '' };
+    } catch (e) {
+      return null; // nothing found in this image
+    }
+  }
+
+  // The code's text is its identity. Non-text (binary) QR codes get a hex key.
+  function jsqrRead(img) {
+    if (typeof window.jsQR !== 'function') return null;
+    var code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
+    if (!code) return null;
+    if (code.data) return { content: code.data, format: 'QR code' };
+    if (code.binaryData && code.binaryData.length) {
+      return {
+        content: 'binary:' + Array.prototype.map.call(code.binaryData, function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''),
+        format: 'QR code'
+      };
+    }
+    return null;
+  }
+
+  function nextFrame() { return new Promise(function (r) { setTimeout(r, 0); }); }
+
+  // Barcodes need detail, so try large sizes, upright and sideways, then tilted.
+  // Rotated passes stay at 3000px so the canvas stays under phone size limits.
+  async function decodePhoto(img) {
+    var w = img.naturalWidth, h = img.naturalHeight, longSide = Math.max(w, h);
+    var passes = [[1600, 0], [1600, 90], [2600, 0], [2600, 90], [4000, 0], [4000, 90]];
+    [-22, 22, -45, 45, -67, 67].forEach(function (deg) { passes.push([3000, deg]); });
+    var tried = {};
+    for (var i = 0; i < passes.length; i++) {
+      var size = Math.min(passes[i][0], longSide), deg = passes[i][1];
+      var key = size + '@' + deg;
+      if (tried[key]) continue;
+      tried[key] = true;
+      var found = zxingRead(drawTo(img, w, h, size, deg), true);
+      if (found) return found;
+      await nextFrame();
+    }
+    var qrSizes = [1600, 1000, 600, 2400];
+    for (var k = 0; k < qrSizes.length; k++) {
+      var qr = jsqrRead(drawTo(img, w, h, qrSizes[k], 0));
+      if (qr) return qr;
+    }
+    return null;
+  }
+
+  var busy = false;
+  function scanFile(file) {
+    if (!file || busy) return;
+    if (!readerReady()) return;
+    if (file.type && file.type.indexOf('image/') !== 0) {
+      setStatus('That file isn’t an image. Choose a photo of a barcode.', true);
+      return;
+    }
+    busy = true;
+    stopCamera();
+    showView('scan');
+    setStatus('Reading photo…');
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = async function () {
+      var found = null;
+      try { found = await decodePhoto(img); } catch (e) { found = null; }
+      URL.revokeObjectURL(url);
+      if (found) handleScan(found.content, found.format).finally(function () { busy = false; });
+      else {
+        busy = false;
+        setStatus('No barcode found in that photo. Get closer so the barcode fills most of the picture, hold it level, and make sure it’s in focus.', true);
+      }
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      busy = false;
+      setStatus('That file couldn’t be opened as an image. Try a JPG or PNG.', true);
+    };
+    img.src = url;
+  }
+
+  ['camera-input', 'file-input'].forEach(function (id) {
+    $(id).addEventListener('change', function (ev) {
+      var file = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      scanFile(file);
+    });
+  });
+
+  // Show "Take photo" on touch devices, where it opens the camera.
+  try {
+    if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
+      $('btn-take').hidden = false;
+    } else {
+      $('drop-text').textContent = 'Choose a photo of a barcode, drop one here, or paste it.';
+    }
+  } catch (e) { /* keep defaults */ }
+
+  // Drag-and-drop and paste.
+  var drop = $('drop');
+  ['dragenter', 'dragover'].forEach(function (t) {
+    drop.addEventListener(t, function (e) { e.preventDefault(); drop.classList.add('over'); });
+  });
+  ['dragleave', 'drop'].forEach(function (t) {
+    drop.addEventListener(t, function () { drop.classList.remove('over'); });
+  });
+  drop.addEventListener('drop', function (e) {
+    e.preventDefault();
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    scanFile(f);
+  });
+  document.addEventListener('paste', function (e) {
+    if (currentView !== 'scan') return;
+    var items = (e.clipboardData && e.clipboardData.items) || [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].kind === 'file' && items[i].type.indexOf('image/') === 0) {
+        e.preventDefault();
+        scanFile(items[i].getAsFile());
+        return;
+      }
+    }
+  });
+
+  // ---------- Live camera (only on a standalone https page; claude.ai pages refuse it) ----------
+  var canCamera = !(window.claude && typeof window.claude.use === 'function') &&
+    !!(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') &&
+    window.isSecureContext !== false;
+  var stream = null, rafId = 0, lastTick = 0, tickCount = 0, starting = false;
+
+  if (canCamera) {
+    $('btn-camera').hidden = false;
+    $('btn-take').classList.remove('primary');
+    $('drop-text').textContent = 'Start the camera and point it at a barcode, or use a photo.';
+  }
+
+  async function startCamera() {
+    if (stream || starting) return;
+    if (!readerReady()) return;
+    starting = true;
+    setStatus('Starting camera…');
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+    } catch (e) {
+      stream = null; starting = false;
+      var msg = 'Couldn’t start the camera. Use a photo instead.';
+      if (e && e.name === 'NotAllowedError') msg = 'Camera access is blocked. Allow it in your browser’s site settings, or use a photo instead.';
+      else if (e && e.name === 'NotFoundError') msg = 'No camera found. Use a photo instead.';
+      else if (e && e.name === 'NotReadableError') msg = 'Another app is using the camera. Close it and try again.';
+      setStatus(msg, true);
+      return;
+    }
+    starting = false;
+    if (currentView !== 'scan') { stopCamera(); return; }
+    var video = $('video');
+    video.srcObject = stream;
+    try { await video.play(); } catch (e) { /* frames still arrive on most browsers */ }
+    $('video-box').hidden = false;
+    $('drop').hidden = true;
+    $('btn-camera').textContent = 'Stop camera';
+    setStatus('Point the camera at a barcode and hold it level, filling the box.');
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function stopCamera() {
+    cancelAnimationFrame(rafId); rafId = 0;
+    if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+    $('video').srcObject = null;
+    $('video-box').hidden = true;
+    $('drop').hidden = false;
+    $('btn-camera').textContent = 'Start camera';
+  }
+
+  function tick(now) {
+    if (!stream) return;
+    var video = $('video');
+    if (now - lastTick > 100 && video.readyState >= 2 && video.videoWidth) {
+      lastTick = now;
+      var vw = video.videoWidth, vh = video.videoHeight, found = null;
+      // Rotate through: barcode upright, barcode sideways, QR backup.
+      var pass = tickCount++ % 3;
+      try {
+        if (pass === 0) found = zxingRead(drawTo(video, vw, vh, 1280, 0), false);
+        else if (pass === 1) found = zxingRead(drawTo(video, vw, vh, 1280, 90), false);
+        else found = jsqrRead(drawTo(video, vw, vh, 800, 0));
+      } catch (e) { found = null; }
+      if (found && !busy) {
+        stopCamera();
+        if (navigator.vibrate) { try { navigator.vibrate(60); } catch (e) {} }
+        busy = true;
+        handleScan(found.content, found.format).finally(function () { busy = false; });
+        return;
+      }
+    }
+    rafId = requestAnimationFrame(tick);
+  }
+
+  $('btn-camera').addEventListener('click', function () {
+    if (stream) { stopCamera(); setStatus(''); } else { startCamera(); }
+  });
+
+  // Release the camera when the phone locks or the tab is hidden.
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden && stream) { stopCamera(); setStatus('Camera paused. Tap “Start camera” to resume.'); }
+  });
+
+  // ---------- Scan result ----------
+  var currentContent = null, currentRec = null, currentFormat = '';
+
+  async function handleScan(content, format) {
+    currentFormat = format || '';
+    setStatus('Looking up this barcode…');
+    var rec = await Store.get(content);
+    setStatus('');
+    if (rec) showLabel(content, rec);
+    else showEditor(content, null);
+  }
+
+  function showLabel(content, rec) {
+    currentContent = content; currentRec = rec;
+    if (rec.format) currentFormat = rec.format;
+    $('detail-show').hidden = false;
+    $('detail-edit').hidden = true;
+    $('confirm-delete').hidden = true;
+    $('show-name').textContent = rec.name;
+    $('show-loc').textContent = rec.location ? 'Location: ' + rec.location : '';
+    var tbody = $('show-table').querySelector('tbody');
+    tbody.textContent = '';
+    rec.fields.forEach(function (f) {
+      var tr = document.createElement('tr');
+      var th = document.createElement('th'); th.textContent = f.key;
+      var td = document.createElement('td'); td.textContent = f.value;
+      tr.appendChild(th); tr.appendChild(td); tbody.appendChild(tr);
+    });
+    $('show-table').hidden = rec.fields.length === 0;
+    $('show-content').textContent = content;
+    $('show-kind').textContent = codeKind(rec.format || currentFormat);
+    $('show-meta').textContent = 'Labeled ' + fmtDate(rec.created) + (rec.updated !== rec.created ? ' · updated ' + fmtDate(rec.updated) : '');
+    var link = safeHttpsUrl(content);
+    $('btn-open-link').hidden = !link;
+    if (link) $('btn-open-link').href = link; else $('btn-open-link').removeAttribute('href');
+    showView('detail');
+  }
+
+  function addRow(key, value) {
+    var row = document.createElement('div');
+    row.className = 'detail-row';
+    var k = document.createElement('input');
+    k.type = 'text'; k.maxLength = 80; k.placeholder = 'Field (e.g. Contents)'; k.value = key || ''; k.setAttribute('aria-label', 'Field name');
+    var v = document.createElement('input');
+    v.type = 'text'; v.maxLength = 500; v.placeholder = 'Value'; v.value = value || ''; v.setAttribute('aria-label', 'Field value');
+    var del = document.createElement('button');
+    del.type = 'button'; del.className = 'btn small'; del.textContent = '✕'; del.setAttribute('aria-label', 'Remove row');
+    del.addEventListener('click', function () { row.remove(); });
+    row.appendChild(k); row.appendChild(v); row.appendChild(del);
+    $('rows').appendChild(row);
+    return k;
+  }
+
+  function showEditor(content, rec) {
+    currentContent = content; currentRec = rec;
+    $('edit-kind').textContent = codeKind((rec && rec.format) || currentFormat);
+    $('detail-show').hidden = true;
+    $('detail-edit').hidden = false;
+    $('err-name').hidden = true;
+    $('edit-badge').hidden = !!rec;
+    $('edit-title').textContent = rec ? 'Edit label' : 'Name this barcode';
+    $('edit-content').textContent = content;
+    $('in-name').value = rec ? rec.name : '';
+    $('in-loc').value = rec ? rec.location : '';
+    $('rows').textContent = '';
+    if (rec) rec.fields.forEach(function (f) { addRow(f.key, f.value); });
+    else addRow('', '');
+    showView('detail');
+    $('in-name').focus();
+  }
+
+  $('btn-add-row').addEventListener('click', function () { addRow('', '').focus(); });
+
+  var saving = false;
+  $('detail-edit').addEventListener('submit', async function (ev) {
+    ev.preventDefault();
+    if (saving) return;
+    var name = $('in-name').value.trim();
+    if (!name) { $('err-name').hidden = false; $('in-name').focus(); return; }
+    $('err-name').hidden = true;
+    var fields = [];
+    Array.prototype.forEach.call($('rows').children, function (row) {
+      var inputs = row.querySelectorAll('input');
+      var k = inputs[0].value.trim(), v = inputs[1].value.trim();
+      if (k || v) fields.push({ key: k, value: v });
+    });
+    var now = Date.now();
+    var rec = {
+      name: name, location: $('in-loc').value.trim(), fields: fields,
+      format: currentFormat || (currentRec && currentRec.format) || '',
+      created: currentRec ? currentRec.created : now, updated: now
+    };
+    saving = true; $('btn-save').disabled = true; $('btn-save').textContent = 'Saving…';
+    try {
+      await Store.put(currentContent, rec);
+      toast('Label saved');
+      showLabel(currentContent, rec);
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      saving = false; $('btn-save').disabled = false; $('btn-save').textContent = 'Save label';
+    }
+  });
+
+  $('btn-cancel').addEventListener('click', function () {
+    if (currentRec) showLabel(currentContent, currentRec);
+    else { showView('scan'); setStatus('Not saved.'); }
+  });
+  $('btn-edit').addEventListener('click', function () { showEditor(currentContent, currentRec); });
+  $('btn-scan-again').addEventListener('click', function () {
+    setStatus('');
+    showView('scan');
+    if (canCamera) startCamera();
+  });
+
+  $('btn-delete').addEventListener('click', function () {
+    $('confirm-name').textContent = currentRec ? currentRec.name : '';
+    $('confirm-delete').hidden = false;
+    $('btn-delete-no').focus();
+  });
+  $('btn-delete-no').addEventListener('click', function () { $('confirm-delete').hidden = true; });
+  $('btn-delete-yes').addEventListener('click', async function () {
+    var btn = $('btn-delete-yes');
+    btn.disabled = true;
+    try {
+      await Store.remove(currentContent);
+      toast('Label deleted');
+      currentRec = null;
+      showView('list');
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // ---------- Saved list ----------
+  function renderList() {
+    var codes = Store.all();
+    var q = $('search').value.trim().toLowerCase();
+    var list = $('list');
+    list.textContent = '';
+    var entries = Object.keys(codes).map(function (c) { return [c, codes[c]]; })
+      .sort(function (a, b) { return b[1].updated - a[1].updated; });
+    var total = entries.length;
+    if (q) {
+      entries = entries.filter(function (e) {
+        var r = e[1];
+        var hay = [e[0], r.name, r.location].concat(r.fields.map(function (f) { return f.key + ' ' + f.value; })).join('\n').toLowerCase();
+        return hay.indexOf(q) !== -1;
+      });
+    }
+    entries.forEach(function (e) {
+      var btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'list-item';
+      var s = document.createElement('strong'); s.textContent = e[1].name;
+      btn.appendChild(s);
+      if (e[1].location) { var l = document.createElement('span'); l.textContent = 'Location: ' + e[1].location; btn.appendChild(l); }
+      var c = document.createElement('span');
+      c.textContent = e[0].length > 70 ? e[0].slice(0, 70) + '…' : e[0];
+      btn.appendChild(c);
+      btn.addEventListener('click', function () { showLabel(e[0], e[1]); });
+      list.appendChild(btn);
+    });
+    var empty = $('list-empty');
+    empty.textContent = total === 0 ? 'No labeled barcodes yet. Scan one to get started.' : 'No barcodes match your search.';
+    empty.hidden = entries.length > 0;
+  }
+  $('search').addEventListener('input', renderList);
+
+  // ---------- Export / import ----------
+  var downloadsApi = null;
+  var inClaude = !!(window.claude && typeof window.claude.use === 'function');
+  if (inClaude) {
+    $('btn-export').hidden = true;
+    window.claude.use('downloads').then(function (d) {
+      downloadsApi = d;
+      $('btn-export').hidden = !d;
+    }, function () {});
+  }
+
+  $('btn-export').addEventListener('click', async function () {
+    var json = JSON.stringify({ version: 1, codes: Store.all() }, null, 2);
+    var filename = 'barcode-labels-' + new Date().toISOString().slice(0, 10) + '.json';
+    if (downloadsApi) {
+      try { await downloadsApi.save({ filename: filename, data: json }); toast('Export saved'); }
+      catch (e) {
+        if (e && e.code === 'declined') return;
+        if (e && e.code === 'rate_limited') toast('Another save is in progress. Try again in a moment.');
+        else toast('Export isn’t available here.');
+      }
+      return;
+    }
+    // Outside Claude (page opened directly): a plain download works.
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  });
+
+  $('import-input').addEventListener('change', function (ev) {
+    var file = ev.target.files && ev.target.files[0];
+    ev.target.value = '';
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = async function () {
+      var incoming = {};
+      try {
+        var parsed = JSON.parse(reader.result);
+        var src = parsed && parsed.codes && typeof parsed.codes === 'object' ? parsed.codes : {};
+        Object.keys(src).forEach(function (k) { var r = cleanRecord(src[k]); if (r) incoming[k] = r; });
+      } catch (e) { toast('That file isn’t a Barcode Labeler export.'); return; }
+      var keys = Object.keys(incoming);
+      if (!keys.length) { toast('No labels found in that file.'); return; }
+      var codes = Store.all(), added = 0, replaced = 0;
+      try {
+        for (var i = 0; i < keys.length; i++) {
+          var k = keys[i], cur = codes[k];
+          if (!cur) { await Store.put(k, incoming[k]); added++; }
+          else if (incoming[k].updated > cur.updated) { await Store.put(k, incoming[k]); replaced++; }
+        }
+        toast('Imported: ' + added + ' new, ' + replaced + ' updated');
+      } catch (e) {
+        toast('Import stopped after ' + (added + replaced) + ' labels. ' + e.message);
+      }
+    };
+    reader.onerror = function () { toast('Couldn’t read that file.'); };
+    reader.readAsText(file);
+  });
+
+  updateCount();
+})();
+</script>
+</body>
+</html>

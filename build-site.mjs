@@ -1,4 +1,5 @@
-// Builds the standalone website in ./docs (served by GitHub Pages) from index.html (the same page published to claude.ai).
+// Builds the website in ./docs (served by GitHub Pages): the page, its script, its Firebase config, icons and manifest.
+// The claude.ai version lives in ./claude-artifact and is published separately.
 // Usage: node build-site.mjs
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
@@ -7,33 +8,10 @@ const here = new URL('.', import.meta.url);
 const out = new URL('docs/', here);
 mkdirSync(out, { recursive: true });
 
-// ---- Page: move <title>/<script src>/<style> into <head>, the rest into <body> ----
-const src = readFileSync(new URL('index.html', here), 'utf8');
-const split = src.indexOf('<div class="wrap">');
-if (split < 0) throw new Error('index.html: could not find <div class="wrap">');
-const headPart = src.slice(0, split).trim();
-const bodyPart = src.slice(split).trim();
-const page = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Scan a barcode and see its label, or name it and note where it is.">
-<meta name="theme-color" content="#2457d6">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Barcode Labeler">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
-<link rel="apple-touch-icon" href="icon-180.png">
-${headPart}
-</head>
-<body>
-${bodyPart}
-</body>
-</html>
-`;
-writeFileSync(new URL('index.html', out), page);
+// ---- Page: index.html, app.js and firebase-config.js are served as-is ----
+for (const f of ['index.html', 'app.js', 'firebase-config.js']) {
+  writeFileSync(new URL(f, out), readFileSync(new URL(f, here)));
+}
 
 // ---- Manifest ----
 writeFileSync(new URL('manifest.webmanifest', out), JSON.stringify({
@@ -99,4 +77,4 @@ function iconPixel(size) {
 }
 for (const size of [180, 192, 512]) writeFileSync(new URL(`icon-${size}.png`, out), png(size, iconPixel(size)));
 
-console.log('Built docs/: index.html, manifest.webmanifest, icon-180.png, icon-192.png, icon-512.png');
+console.log('Built docs/: index.html, app.js, firebase-config.js, manifest.webmanifest, icon-180.png, icon-192.png, icon-512.png');
