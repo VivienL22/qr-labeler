@@ -29,7 +29,8 @@ for (const page of ['terms', 'privacy', 'refunds']) {
   body = body
     .replace(/<a href="mailto:\{\{EMAIL\}\}">\{\{EMAIL\}\}<\/a>/g, email ? `<a href="mailto:${email}">${email}</a>` : missing('contact email'))
     .replace(/\{\{OPERATOR\}\}/g, operator || missing('your name or business name'))
-    .replace(/\{\{STATE\}\}/g, state || missing('your state'));
+    .replace(/\{\{STATE\}\}/g, state || missing('your state'))
+    .replace(/\{\{PHONE\}\}/g, (legal.phone || '').trim() ? `<a href="tel:${legal.phone.replace(/[^0-9+]/g, '')}">${legal.phone.trim()}</a>` : missing('phone number'));
   if (/\{\{/.test(body)) throw new Error('Unfilled placeholder in legal/' + page + '.html');
   if (body.includes('class="missing"')) missingList.push(page);
   writeFileSync(new URL(page + '.html', out), layout.replace(/\{\{TITLE\}\}/g, title).replace('{{UPDATED}}', legal.updated).replace('{{BODY}}', body));
